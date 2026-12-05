@@ -83,6 +83,38 @@ ARM_FIRMWARE = "/usr/share/AAVMF/AAVMF_CODE.fd"
 ARM_VARS = "/usr/share/AAVMF/AAVMF_VARS.fd"
 RISCV_FIRMWARE = "/usr/share/qemu-efi-riscv64/RISCV_VIRT_CODE.fd"
 RISCV_VARS = "/usr/share/qemu-efi-riscv64/RISCV_VIRT_VARS.fd"
+CPU_TYPES = {
+    "x86_64": ("max", "qemu64"),
+    "aarch64": ("max", "cortex-a72", "neoverse-n1"),
+}
+NETWORK_CARDS = {
+    "x86_64": ("e1000", "e1000e", "virtio-net-pci"),
+    "aarch64": ("e1000", "virtio-net-pci"),
+}
+DISK_INTERFACES = {
+    "x86_64": ("virtio", "ide", "sata", "nvme"),
+    "aarch64": ("virtio", "nvme"),
+}
+SUPPORTED_VARIABLES = frozenset((
+    "ANYVM_ENABLE_EXPERIMENTAL", "ANYVM_OS", "ANYVM_RELEASE", "ANYVM_GUEST_ARCH",
+    "ANYVM_ACCELERATION", "ANYVM_ARM_GIC", "ANYVM_BASE_URL", "ANYVM_BASE_SHA512",
+    "ANYVM_BASE_SIZE", "ANYVM_MEMORY_MB", "ANYVM_CPUS", "ANYVM_STOP_TIMEOUT",
+    "ANYVM_READINESS_PORT", "ANYVM_READINESS_TIMEOUT", "ANYVM_FORWARD_BIND",
+    "ANYVM_FORWARD_PORTS", "ANYVM_CPU_TYPE", "ANYVM_NETWORK_CARD",
+    "ANYVM_DISK_INTERFACE", "ANYVM_ENABLE_IPV6", "ANYVM_DEBUG", "ANYVM_VER",
+))
+
+
+def choice(env, name, allowed, default=""):
+    value = env.get(name, default)
+    if value not in allowed:
+        choices = ", ".join(value or "(empty: automatic)" for value in allowed)
+        raise ValueError(f"{name} must be one of: {choices}")
+    return value
+
+
+def boolean(env, name):
+    return choice(env, name, ("0", "1"), "0") == "1"
 
 
 def integer(env, name, default, minimum, maximum):
@@ -103,17 +135,19 @@ def forwards(env):
     seen = set()
     value = env.get("ANYVM_FORWARD_PORTS", "")
     for pair in value.split(",") if value else []:
-        if not re.fullmatch(r"[0-9]{1,5}:[0-9]{1,5}", pair):
-            raise ValueError("ANYVM_FORWARD_PORTS must contain host:guest TCP pairs")
-        host, guest = map(int, pair.split(":"))
-        if not 1024 <= host <= 65535 or not 1 <= guest <= 65535 or host in seen:
+        match = re.fullmatch(r"(?:(tcp|udp):)?([0-9]{1,5}):([0-9]{1,5})", pair)
+        if not match:
+            raise ValueError("ANYVM_FORWARD_PORTS must contain [tcp:|udp:]host:guest pairs")
+        protocol = match[1] or "tcp"
+        host, guest = int(match[2]), int(match[3])
+        if not 1024 <= host <= 65535 or not 1 <= guest <= 65535 or (protocol, host) in seen:
             raise ValueError("ANYVM_FORWARD_PORTS contains invalid or duplicate ports")
         if guest in (22, 23):
             raise ValueError("SSH/telnet publication is not allowed in this lab profile")
-        seen.add(host)
-        result.append(f"hostfwd=tcp:{bind}:{host}-:{guest}")
+        seen.add((protocol, host))
+        result.append(f"hostfwd={protocol}:{bind}:{host}-:{guest}")
     readiness_port = integer(env, "ANYVM_READINESS_PORT", 8080, 1, 65535)
-    if READINESS_HOST_PORT in seen:
+    if any(host == READINESS_HOST_PORT for _, host in seen):
         raise ValueError(f"host port {READINESS_HOST_PORT} is reserved for private guest readiness")
     result.append(
         f"hostfwd=tcp:127.0.0.1:{READINESS_HOST_PORT}-:{readiness_port}"
@@ -124,6 +158,11 @@ def forwards(env):
 def config(env):
     if env.get("ANYVM_ENABLE_EXPERIMENTAL", "0") != "1":
         raise PermissionError("AnyVM lab is disabled; review the README before enabling it")
+    unsupported = sorted(key for key in env if key.startswith("ANYVM_") and key not in SUPPORTED_VARIABLES)
+    if unsupported:
+        raise ValueError("unsupported adapter variables: " + ", ".join(unsupported) + "; see the option mapping in the README")
+    if env.get("ANYVM_VER", "0.7.8") != "0.7.8":
+        raise ValueError("ANYVM_VER is pinned to 0.7.8; change and review the build, not a service variable")
     guest = env.get("ANYVM_OS", "freebsd")
     release = env.get("ANYVM_RELEASE", "")
     digest = env.get("ANYVM_BASE_SHA512", "")
@@ -144,6 +183,11 @@ def config(env):
     catalog = GUEST_ARCHITECTURES if acceleration == "kvm" else EMULATED_GUEST_ARCHITECTURES
     if arch not in catalog[guest]:
         raise ValueError(f"{guest} is not mapped for {arch}; see the guest catalog")
+    cpu_type = choice(env, "ANYVM_CPU_TYPE", ("",) + CPU_TYPES.get(arch, ()))
+    if cpu_type and acceleration != "tcg":
+        raise ValueError("ANYVM_CPU_TYPE overrides are TCG-only; native KVM retains upstream host compatibility guards")
+    network_card = choice(env, "ANYVM_NETWORK_CARD", ("",) + NETWORK_CARDS.get(arch, ()))
+    disk_interface = choice(env, "ANYVM_DISK_INTERFACE", ("",) + DISK_INTERFACES.get(arch, ()))
     if gic not in ("host", "2", "3"):
         raise ValueError("ANYVM_ARM_GIC must be host, 2 or 3")
     if arch != "aarch64" and gic != "host":
@@ -167,6 +211,11 @@ def config(env):
         "release": release,
         "arch": arch,
         "acceleration": acceleration,
+        "cpu_type": cpu_type,
+        "network_card": network_card,
+        "disk_interface": disk_interface,
+        "debug": boolean(env, "ANYVM_DEBUG"),
+        "enable_ipv6": boolean(env, "ANYVM_ENABLE_IPV6"),
         "gic": gic,
         "sha512": digest,
         "size": integer(env, "ANYVM_BASE_SIZE", "", 1, 64 * 1024**3),
@@ -243,6 +292,9 @@ def prepare(cfg, data=DATA):
         profile.update(arch="aarch64", gic=cfg["gic"])
     if cfg.get("acceleration", "kvm") == "tcg":
         profile.update(arch=cfg["arch"], acceleration="tcg")
+    for key in ("cpu_type", "network_card", "disk_interface"):
+        if cfg.get(key):
+            profile[key] = cfg[key]
     if identity.exists():
         if json.loads(identity.read_text()) != profile:
             raise ValueError("profile changed; preserve this volume and use a separate reviewed volume")
@@ -296,7 +348,9 @@ def normalize_qemu(args, env, data=DATA, arch="x86_64"):
         "-monitor": ["-monitor", "none"],
         "-serial": ["-serial", "stdio"],
         "-chardev": [],
-        "-netdev": ["-netdev", ",".join(["user,id=net0"] + forwards(env))],
+        "-netdev": ["-netdev", ",".join([
+            "user,id=net0", "ipv6=on" if boolean(env, "ANYVM_ENABLE_IPV6") else "ipv6=off",
+        ] + forwards(env))],
     }
     expected = {
         "-monitor": "tcp:127.0.0.1:",
@@ -380,6 +434,14 @@ def launch_command(cfg, disk):
         command.extend(["--firmware", RISCV_FIRMWARE, "--firmware-vars", RISCV_VARS])
     if cfg.get("acceleration", "kvm") == "tcg":
         command.append("--tcg")
+    for key, option in (("cpu_type", "--cpu-type"), ("network_card", "--nc"),
+                        ("disk_interface", "--disktype")):
+        if cfg.get(key):
+            command.extend([option, cfg[key]])
+    if cfg.get("debug"):
+        command.append("--debug")
+    if cfg.get("enable_ipv6"):
+        command.append("--enable-ipv6")
     return command
 
 
@@ -535,6 +597,7 @@ def main():
                 "ANYVM_ACCELERATION": cfg["acceleration"],
                 "ANYVM_GUEST_ARCH": cfg["arch"],
                 "ANYVM_READINESS_PORT": str(cfg["readiness_port"]),
+                "ANYVM_ENABLE_IPV6": "1" if cfg["enable_ipv6"] else "0",
             }
             return supervise(
                 launch_command(cfg, disk), env, cfg["stop_timeout"],

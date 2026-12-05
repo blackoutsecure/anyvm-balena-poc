@@ -118,7 +118,55 @@ class RuntimeContract(unittest.TestCase):
         self.assertEqual(command[command.index("-qmp") + 1],
                          "unix:/data/qmp.sock,server=on,wait=off")
         self.assertEqual(command[command.index("-netdev") + 1],
-                         "user,id=net0,hostfwd=tcp:127.0.0.1:18080-:8080")
+                         "user,id=net0,ipv6=off,hostfwd=tcp:127.0.0.1:18080-:8080")
+
+    def test_validated_virtual_device_options_and_diagnostics(self):
+        cfg = runtime.config(settings(
+            ANYVM_ACCELERATION="tcg", ANYVM_CPU_TYPE="qemu64",
+            ANYVM_NETWORK_CARD="e1000e", ANYVM_DISK_INTERFACE="sata",
+            ANYVM_DEBUG="1", ANYVM_ENABLE_IPV6="1",
+        ))
+        command = runtime.launch_command(cfg, Path("/data/disk.qcow2"))
+        for option, value in (("--cpu-type", "qemu64"), ("--nc", "e1000e"), ("--disktype", "sata")):
+            self.assertEqual(command[command.index(option) + 1], value)
+        self.assertIn("--debug", command)
+        self.assertIn("--enable-ipv6", command)
+        for overrides in (
+            {"ANYVM_CPU_TYPE": "host"},
+            {"ANYVM_CPU_TYPE": "max"},
+            {"ANYVM_NETWORK_CARD": "e1000,romfile=/tmp/untrusted"},
+            {"ANYVM_GUEST_ARCH": "aarch64", "ANYVM_DISK_INTERFACE": "ide"},
+            {"ANYVM_ACCELERATION": "tcg", "ANYVM_GUEST_ARCH": "riscv64", "ANYVM_CPU_TYPE": "max"},
+            {"ANYVM_DEBUG": "yes"},
+            {"ANYVM_ENABLE_IPV6": "true"},
+            {"ANYVM_QEMU_ARGS": "-net nic"},
+            {"ANYVM_VNC": "0"},
+            {"ANYVM_VER": "latest"},
+        ):
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                runtime.config(settings(**overrides))
+
+    def test_application_forward_protocols_and_ipv6_are_explicit(self):
+        env = {"ANYVM_FORWARD_PORTS": "18081:8080,tcp:1053:53,udp:1053:53", "ANYVM_ENABLE_IPV6": "1"}
+        command = runtime.normalize_qemu(upstream_arguments(), env)
+        self.assertEqual(command[command.index("-netdev") + 1],
+                         "user,id=net0,ipv6=on,hostfwd=tcp:127.0.0.1:18081-:8080,"
+                         "hostfwd=tcp:127.0.0.1:1053-:53,hostfwd=udp:127.0.0.1:1053-:53,"
+                         "hostfwd=tcp:127.0.0.1:18080-:8080")
+        for forward in ("udp:10022:22", "udp:10023:23", "udp:18080:80",
+                        "1053:53,tcp:1053:53", "udp:1053:53,udp:1053:53", "sctp:1053:53"):
+            with self.subTest(forward=forward), self.assertRaises(ValueError):
+                runtime.forwards({"ANYVM_FORWARD_PORTS": forward})
+
+    def test_virtual_device_change_preserves_existing_profile(self):
+        cfg = runtime.config(settings())
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            (data / "profile.json").write_text(json.dumps({key: cfg[key] for key in ("os", "release", "sha512", "size")}))
+            (data / "disk.qcow2").write_bytes(b"sentinel")
+            with self.assertRaisesRegex(ValueError, "profile changed"):
+                runtime.prepare(runtime.config(settings(ANYVM_NETWORK_CARD="e1000")), data)
+            self.assertEqual((data / "disk.qcow2").read_bytes(), b"sentinel")
 
     def test_x86_pmu_compatibility_preserves_other_features(self):
         command = runtime.normalize_qemu(upstream_arguments(), {})

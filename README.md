@@ -205,8 +205,8 @@ upstream catalog entries, not tested capabilities of this App.
   SSH/telnet publication and upstream special guest-agent transports are not
   exposed. Desktop-oriented guests are therefore headless experiments only.
 * **Networking and hardware:** only QEMU user-mode networking and explicitly
-  configured TCP forwards are provided; no bridged networking, multiple NICs,
-  UDP forwards, USB, GPU, physical NIC or other hardware passthrough is mapped.
+  configured TCP/UDP forwards are provided; no bridged networking, multiple NICs,
+  USB, GPU, physical NIC or other hardware passthrough is mapped.
   A firewall guest cannot manage a physical WAN/LAN using this profile.
 * **Host and lifecycle integration:** no host reboot, disk reformat, automatic
   guest patching, backup, Supervisor API access, automatic injection of balena
@@ -234,24 +234,127 @@ service fails closed without configuration or its explicitly selected host/guest
 contract. Variables can
 restart a service; use a maintenance window and preserve guest state.
 
-| Variable | Default | Purpose |
+## balena service variables and AnyVM options
+
+The mappings below were reviewed against the pinned **AnyVM v0.7.8 launcher**
+and all four published documentation pages:
+[getting started](https://anyvm.org/docs/),
+[CLI reference](https://anyvm.org/docs/cli.html),
+[guest notes](https://anyvm.org/docs/guests.html), and
+[troubleshooting](https://anyvm.org/docs/faq.html), plus its
+[versioned README](https://github.com/anyvm-org/anyvm/blob/v0.7.8/README.md).
+Live documentation can differ from the pinned code; the pinned launcher and
+adapter checks govern this preview. This is a configuration/command review,
+not acceptance of every guest or upstream feature on balena.
+
+Set these as **service variables for `anyvm`** in balenaCloud. The manifest
+pre-populates safe defaults, not a guest installer or unrestricted CLI form.
+Only the listed mappings are supported. Once enabled, unknown `ANYVM_*` keys
+fail configuration, including invented `ANYVM_ARGS`, `ANYVM_VNC` or
+`ANYVM_QEMU_ARGS`; values are never interpreted as shell commands. Boolean
+variables accept exactly `0` or `1`.
+
+| Variable | Default | AnyVM counterpart / adapter behavior |
 | --- | --- | --- |
-| `ANYVM_ENABLE_EXPERIMENTAL` | `0` | Set `1` to enable this experimental service |
-| `ANYVM_OS`, `ANYVM_RELEASE` | `freebsd`, `15.1` in the manifest | Select an explicit guest and release; a selector is not an installer |
-| `ANYVM_GUEST_ARCH` | native container architecture | Optional reviewed guest architecture; must match the host in KVM mode. See the explicit TCG matrix below |
-| `ANYVM_ACCELERATION` | `kvm` | `kvm` requires native acceleration; `tcg` explicitly enables bounded AMD64-host emulation. No automatic fallback |
-| `ANYVM_BASE_URL`, `ANYVM_BASE_SHA512`, `ANYVM_BASE_SIZE` | empty | Reviewed HTTPS image URL, lowercase SHA-512 and exact byte size |
-| `ANYVM_MEMORY_MB`, `ANYVM_CPUS` | `1024`, `2` | Guest allocation; separate from container limits. TCG runtime defaults to one vCPU and caps allocations at two vCPUs / 2048 MiB |
-| `ANYVM_READINESS_PORT`, `ANYVM_READINESS_TIMEOUT` | `8080`, `1200` | Guest readiness port and startup deadline in seconds. TCG runtime defaults to 3600 seconds unless explicitly set |
-| `ANYVM_FORWARD_PORTS`, `ANYVM_FORWARD_BIND` | empty, `127.0.0.1` | Optional TCP `host:guest` pairs; SSH/telnet forwarding is refused. Binding `0.0.0.0` exposes the application to attached services, which must authenticate it |
-| `ANYVM_STOP_TIMEOUT` | `300` | Maximum ACPI shutdown wait in seconds |
-| `ANYVM_ARM_GIC` | `host` for KVM, `3` for TCG | ARM64 only: `host`, `2` or `3`; TCG rejects `host`. Compatibility must be tested |
+| `ANYVM_ENABLE_EXPERIMENTAL` | `0` | Adapter gate; `1` enables reviewed configuration |
+| `ANYVM_OS`, `ANYVM_RELEASE` | `freebsd`, `15.1` in the manifest | `--os`, `--release`; explicit reviewed image/release, not upstream automatic image selection |
+| `ANYVM_GUEST_ARCH` | native container architecture | `--arch`; matching host in KVM mode, bounded guest matrix in TCG mode |
+| `ANYVM_ACCELERATION` | `kvm` | Enforced native KVM, or explicit `--tcg` on an AMD64 host; never silently falls back |
+| `ANYVM_BASE_URL`, `ANYVM_BASE_SHA512`, `ANYVM_BASE_SIZE` | empty | Adapter acquisition/verification, then `--qcow2` with the owned overlay; HTTPS URL, lowercase SHA-512 and exact byte size required |
+| `ANYVM_MEMORY_MB`, `ANYVM_CPUS` | `1024`, `2` | `--mem`, `--cpu`; 256–16384 MiB / 1–16 vCPUs for KVM. TCG defaults to one vCPU and caps at 2048 MiB / two vCPUs |
+| `ANYVM_CPU_TYPE` | empty: upstream automatic choice | Bounded `--cpu-type`, **TCG only**: x86_64 `max` or `qemu64`; aarch64 `max`, `cortex-a72` or `neoverse-n1`. Other architectures retain upstream CPU fixes |
+| `ANYVM_NETWORK_CARD` | empty: upstream guest default | Bounded `--nc`: x86_64 `e1000`, `e1000e` or `virtio-net-pci`; aarch64 `e1000` or `virtio-net-pci`. Other architectures retain upstream NIC/transport choices |
+| `ANYVM_DISK_INTERFACE` | empty: upstream guest default | Bounded `--disktype`: x86_64 `virtio`, `ide`, `sata` or `nvme`; aarch64 `virtio` or `nvme`. Other architectures retain upstream disk/transport choices |
+| `ANYVM_ENABLE_IPV6` | `0` | `--enable-ipv6` and explicit `ipv6=on/off` in the adapter-owned slirp network. This configures guest IPv6, not balena host/container IPv6 or IPv6 port publication |
+| `ANYVM_DEBUG` | `0` | `--debug`; verbose upstream diagnostics in service logs. Review/redact host information, image paths and guest output before sharing |
+| `ANYVM_READINESS_PORT`, `ANYVM_READINESS_TIMEOUT` | `8080`, `1200` | Adapter-only HTTP contract and deadline, not upstream SSH boot retry. Port 1–65535; deadline 1–86400 seconds. TCG runtime defaults to 3600 seconds unless explicitly set |
+| `ANYVM_FORWARD_PORTS` | empty | Filtered equivalent of `-p`: comma-separated `host:guest`, `tcp:host:guest` or `udp:host:guest`. Host ports 1024–65535; guest ports 1–65535 except 22/23; host 18080 reserved. Duplicate protocol/host-port pairs are rejected |
+| `ANYVM_FORWARD_BIND` | `127.0.0.1` | Restricted equivalent of `--public`: `127.0.0.1` or `0.0.0.0`, **inside the container**, not balenaOS. No host-network mode or automatic host port publication |
+| `ANYVM_STOP_TIMEOUT` | `300` | Adapter private QMP powerdown deadline, 1–300 seconds; forced cleanup is reported as failure |
+| `ANYVM_ARM_GIC` | `host` for KVM, `3` for TCG | Adapter machine normalization: ARM64 `host`, `2` or `3`; TCG rejects `host`. Not an upstream AnyVM flag |
+
+Leave CPU/NIC/disk overrides empty unless an independently reviewed custom image
+needs them. These select **virtual** hardware, not physical device passthrough;
+the guest must have the corresponding drivers and boot/root configuration.
+Adding, changing or removing an explicit override changes profile identity and
+requires a separate reviewed volume; existing state is preserved. Native CPU
+overrides are blocked to retain upstream nested-host compatibility safeguards.
+In particular, an explicit upstream CPU model can defeat LiberNT's nested AMD
+Hyper-V TCG fallback. Even allowed TCG models can break a guest: for example,
+upstream avoids `max` for some OpenBSD/Ubuntu/openEuler ARM64 releases. Passing
+a model's paused-QEMU check does not establish guest compatibility.
+
+For application connectivity, examples of service-variable values are:
+
+```text
+ANYVM_DEBUG=1
+ANYVM_FORWARD_PORTS=tcp:18081:8080,udp:1053:53
+ANYVM_FORWARD_BIND=127.0.0.1
+```
+
+These do not install an HTTP or DNS service in the guest. TCP and UDP can share
+the same numeric host port, but a protocol/port pair must be unique. Forwards
+stay private by default. Setting the bind to `0.0.0.0` lets attached services
+connect to them; those services must provide authentication and deliberately
+configured exposure. UDP forwarding is not multicast bridging or physical
+LAN/VPN passthrough. Guest IPv6 needs suitable container/host connectivity for
+external reachability; the variable does not configure those networks.
 
 Compose's 2 GiB and two-CPU-equivalent service caps are starter limits, not
 hardware sizing. Reserve headroom for balenaOS and measure the actual workload.
 The guest's readiness endpoint is forwarded to container loopback only; no
 host port is published. Other services need explicit forwarding and their own
 authenticated application protocol.
+
+### Options deliberately not passed through
+
+**Not supported by this profile is not the same as impossible on balena.**
+balena can run additional services and explicitly mapped devices; this preview
+does not enable them by setting a variable. The following covers the remaining
+documented/pinned CLI options and environment-dependent behavior.
+
+| AnyVM option / feature | Why it is fixed, restricted or not forwarded |
+| --- | --- |
+| `--builder`, omitted/automatic release selection | Adapter policy: reviewed qcow2 bytes and SHA-512 replace upstream catalog/key acquisition. A variable cannot change the pinned launcher, emulator or image provenance |
+| Direct `--qcow2 <path>` | Restricted mapping above: the adapter supplies its owned, verified overlay. Arbitrary container/host file paths are not accepted |
+| `--data-dir` / `--workingdir`, `--cache-dir` | Storage/lifecycle policy: paths stay within the named `/data` volume. A read-only root, volume ownership lock and whole-volume backup contract must not be bypassed; the base is already cached |
+| `--snapshot` | Persistence policy: snapshot discards guest writes and can need substantial temporary storage; this profile has a 64-MiB `/tmp`. A dedicated disposable snapshot profile is not implemented |
+| `--uefi`, `--firmware`, `--firmware-vars` | Boot/provenance policy: upstream guest defaults and pinned architecture firmware are retained. No arbitrary boot-code URL/path or user-supplied writable firmware store is accepted |
+| Raw CPU features, native `--cpu-type`, `--enable-pmu` | Host/guest stability policy: retain reviewed CPU compatibility handling; no arbitrary feature flags or profiling guarantee. See the PMU caveat below |
+| Other `--nc` / `--disktype` values or comma-appended device options | Bounded virtual-device mappings only. RISC-V/POWER defaults remain intact, including NetBSD/riscv64 MMIO transport; a generic PCI override can leave it without its disk/NIC |
+| `--ssh-port` / `--sshport`, `--ssh-name`, `--host-ssh-port`, `--public-ssh`, `--accept-vm-ssh` | Security policy, not a balena prohibition: no guest SSH/telnet publication, shared-key workflow, SSH aliases, reverse-host SSH or host authorized-key changes |
+| `--serial`, `--mon` | Management policy: serial output goes to service stdout; HMP/TCP management is removed and QMP stays on a private Unix socket. Serial is not a mapped physical UART or interactive guest shell |
+| `--vnc`, `--vnc-password`, `--public-vnc`, `--vga`, `--res` / `--resolution` | Headless-profile policy: VNC is off; no authenticated desktop gateway or render-device wiring is implemented. A separate balena display service could be designed, but these variables cannot enable it |
+| `--remote-vnc`, `--remote-vnc-link-file` | Security/dependency policy: public tunnels and their helper executables are disabled; no automatic outbound console publication |
+| `--console` / `-c`, `--detach` / `-d` | Lifecycle policy: foreground console mode is fixed so the adapter owns QEMU until shutdown. Detached processes would undermine stop/exit reporting; stdin is not an interactive console |
+| `--boot-timeout-sec`, `--exec-timeout-sec` | Wrong execution path: the foreground console path skips upstream SSH/telnet boot probes, command execution and retry loops. Use the adapter readiness/stop deadlines; no automatic guest restart/retry is added |
+| `--attach`, `--pull-files`, `--p9-port`, `--sync-exclude`, trailing `-- <cmd>` | Guest-control policy: no remote exec/agent channel or guest credentials are integrated. The App is a supervised long-lived VM, not upstream's command-and-exit CI workflow |
+| `-v`, `--sync rsync/scp/tar` | Integration policy: possible in an appropriately designed balena service, but require guest exec/authentication and file-exchange semantics that this adapter does not provide. No directory or balena variable is automatically injected into the guest |
+| `--sync sshfs` | Current-container constraint: no FUSE device/mount capabilities or reverse-SSH integration; all capabilities are dropped |
+| `--sync nfs` / `mynfs` | Integration/dependency policy: the on-demand NFS server, authentication/mount workflow and NFSv3 portmapper are not integrated. On Linux the low-port/portmapper requirements can also conflict with the unprivileged profile |
+| `--sync sys-nfs`, `--sync 9p` | Current-container/kernel constraints: no host NFS configuration, host networking, privileged kernel mounts or `SYS_ADMIN`. Kernel support/device availability would need an explicit per-device design; balena compatibility is not assumed |
+| `--sync no/off`, `--sync-time [off]` | No shared folders or post-boot guest commands are run in the selected console path. Provision guest time synchronization in the image; the VM still receives its upstream-selected virtual RTC |
+| `--whpx`, macOS HVF | Host-platform limitation: balenaOS is Linux. Windows WHPX and macOS HVF are not Linux accelerators; use native KVM or mapped AMD64-host TCG |
+| Physical USB/GPU/UART/NIC/VFIO passthrough, bridges, extra NICs or raw QEMU arguments | Not a documented generic AnyVM variable mechanism, and not implemented here. Explicit Compose devices, host drivers/IOMMU, privileges and reviewed QEMU wiring would be needed. `/dev/kvm` is the only mapped host device |
+| `GITHUB_TOKEN` / `GH_TOKEN`, `ANYVM_INSTALLED`, `XDG_CACHE_HOME`, `HOME`, `PATH`, display/Windows/cloud-shell detection variables | Not forwarded from balena into the launcher. Its environment and persistent paths are fixed; no automatic GitHub credential, desktop/tunnel detection or runtime installation behavior is requested |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and lowercase equivalents | Partial host-side behavior, not generic AnyVM forwarding: Python urllib can use HTTP(S) proxy settings for the adapter's HTTPS base download. Private readiness explicitly bypasses proxies. The child launcher does not inherit them; AnyVM's SOCKS5 / `ALL_PROXY` support is not mapped |
+| `BALENA_*` / `RESIN_*`, including device metadata and Supervisor credentials; `TZ` | VM isolation/integration policy: container variables do not become guest environment variables merely because QEMU runs in that container. No guest agent, secret relay or automatic timezone injection is provided; Supervisor API access is not enabled |
+| `ANYVM_VER`, runtime package installation/update, `--help` / `-h` | Build/development concerns: `ANYVM_VER` is fixed to `0.7.8`; other values fail. Change/review the pinned build for updates. Help and upstream cloud trials are operator tools, not service-mode variables |
+
+Two guest-specific caveats matter for this service profile. NetBSD's
+`11.0-microvm` optimization has no ACPI and needs special kernel/boot wiring;
+the adapter does not ingest that upstream image profile or kernel asset.
+It is not a verified quick-boot alternative here. Redox's normal upstream
+boot uses HMP keypress automation for a video-mode menu, while this adapter
+removes HMP and skips upstream boot probes; that path is not reproduced.
+Its IDE driver can also need unsafe flush handling. Neither guest's catalog
+entry means those mechanisms or durable storage have been accepted.
+
+**PMU caveat:** the tested AMD64 compatibility shim removes only upstream's
+`pmu=off` from `-cpu host` because the pinned QEMU 8.2.2 exited on the tested
+LBR-capable balena host. It leaves QEMU's PMU default; do not interpret the
+blocked `--enable-pmu` option as enforced PMU isolation or verified profiling
+support. Other upstream CPU features are preserved.
 
 ## Operations and recovery
 
@@ -441,6 +544,10 @@ The TCG check starts each guest-architecture emulator with `-S`, verifies its
 paused state over the private QMP socket, then exits it cleanly. This checks
 the pinned executable, machine/CPU options and firmware wiring, not guest
 boot, HTTP readiness, powerdown or restore.
+The fixture also probes every allowed explicit CPU/NIC/disk value, guest IPv6,
+TCP/UDP forward construction and diagnostics. New option combinations have
+paused-emulator/command evidence only; they are not hardware or guest-service
+acceptance.
 
 The bundled runtime uses AnyVM v0.7.8 and an architecture-specific pinned
 upstream container. Review all licenses and generate an SBOM before

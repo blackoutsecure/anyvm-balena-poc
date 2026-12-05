@@ -28,20 +28,49 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
     disk = data / "disk.qcow2"
     subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", str(disk), "1M"], check=True)
     smoke_tested = set()
-    scenarios = [(guest, host_arch, "kvm", "native") for guest in adapter.GUESTS
+    scenarios = [(guest, host_arch, "kvm", "native", {}) for guest in adapter.GUESTS
                  if host_arch in adapter.GUEST_ARCHITECTURES[guest]]
     if host_arch == "x86_64":
-        scenarios.append(("libernt", host_arch, "kvm", "amd-hyperv"))
+        scenarios.append(("libernt", host_arch, "kvm", "amd-hyperv", {}))
         scenarios.extend(
-            (guest, arch, "tcg", "emulation")
+            (guest, arch, "tcg", "emulation", {})
             for guest in adapter.GUESTS
             for arch in adapter.EMULATED_GUEST_ARCHITECTURES[guest]
         )
-    for guest, arch, acceleration, host in scenarios:
+        for variable, catalog in (
+            ("ANYVM_CPU_TYPE", adapter.CPU_TYPES),
+            ("ANYVM_NETWORK_CARD", adapter.NETWORK_CARDS),
+            ("ANYVM_DISK_INTERFACE", adapter.DISK_INTERFACES),
+        ):
+            scenarios.extend(
+                ("freebsd", arch, "tcg", f"{variable}={value}", {variable: value})
+                for arch, values in catalog.items() for value in values
+            )
+        scenarios.append(("freebsd", host_arch, "tcg", "network/debug", {
+            "ANYVM_ENABLE_IPV6": "1", "ANYVM_DEBUG": "1",
+            "ANYVM_FORWARD_PORTS": "tcp:18081:8080,udp:1053:53",
+        }))
+    scenarios.extend(
+        ("freebsd", host_arch, "kvm", f"{variable}={value}", {variable: value})
+        for variable, catalog in (
+            ("ANYVM_NETWORK_CARD", adapter.NETWORK_CARDS),
+            ("ANYVM_DISK_INTERFACE", adapter.DISK_INTERFACES),
+        )
+        for value in catalog[host_arch]
+    )
+    for guest, arch, acceleration, host, overrides in scenarios:
         captured = []
         environment = {"ANYVM_ACCELERATION": acceleration, "ANYVM_GUEST_ARCH": arch}
         if arch == "aarch64":
             environment["ANYVM_ARM_GIC"] = "3" if acceleration == "tcg" else "host"
+        environment.update(overrides)
+        cfg = adapter.config(dict(environment,
+            ANYVM_ENABLE_EXPERIMENTAL="1", ANYVM_OS=guest,
+            ANYVM_RELEASE=adapter.EMULATED_RELEASES.get((guest, arch), "1.0"),
+            ANYVM_BASE_URL="https://example.org/unused.qcow2",
+            ANYVM_BASE_SHA512="0" * 128, ANYVM_BASE_SIZE="1",
+            ANYVM_MEMORY_MB="256", ANYVM_CPUS="1",
+        ))
 
         def fake_open(path, *args, **kwargs):
             if str(path) == "/proc/cpuinfo":
@@ -71,8 +100,13 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
                     raise AssertionError("upstream bypassed the pinned QEMU adapter")
                 normalized = adapter.normalize_qemu(command[1:], environment, data, arch=arch)
                 assert normalized[normalized.index("-netdev") + 1] == (
-                    "user,id=net0,hostfwd=tcp:127.0.0.1:18080-:8080"
+                    ",".join(["user,id=net0", "ipv6=on" if cfg["enable_ipv6"] else "ipv6=off"]
+                             + adapter.forwards(environment))
                 )
+                if cfg["cpu_type"]:
+                    assert normalized[normalized.index("-cpu") + 1] == cfg["cpu_type"]
+                if cfg["network_card"]:
+                    assert f"{cfg['network_card']},netdev=net0" in normalized
                 assert "-chardev" not in normalized
                 assert normalized[normalized.index("-monitor") + 1] == "none"
                 assert normalized[normalized.index("-qmp") + 1] == f"unix:{data}/qmp.sock,server=on,wait=off"
@@ -80,11 +114,7 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
                 return Mock(pid=os.getpid(), wait=Mock(return_value=0))
             return original_popen(command, *args, **kwargs)
 
-        command = adapter.launch_command(
-            {"os": guest, "release": adapter.EMULATED_RELEASES.get((guest, arch), "1.0"), "memory": 1024, "cpus": 2,
-             "arch": arch, "acceleration": acceleration},
-            disk,
-        )
+        command = adapter.launch_command(cfg, disk)
         command[command.index("--data-dir") + 1] = str(data / guest)
         output = io.StringIO()
         try:
@@ -105,7 +135,8 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
             print(output.getvalue(), file=sys.stderr)
             raise
         print(f"PASS: {guest} {arch} {acceleration} {host} command construction (no guest boot)")
-        if acceleration == "tcg" and arch not in smoke_tested:
+        smoke_key = (arch, tuple(sorted(overrides.items())))
+        if acceleration == "tcg" and smoke_key not in smoke_tested:
             process = subprocess.Popen(
                 ["/usr/bin/" + adapter.QEMU_BINARIES[arch]] + captured[0] + ["-S"],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -120,8 +151,8 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
                 assert status["return"]["status"] == "prelaunch", status
                 adapter.qmp("quit", data)
                 assert process.wait(timeout=5) == 0
-                smoke_tested.add(arch)
-                print(f"PASS: {arch} TCG paused-emulator/private-QMP smoke (no guest boot)")
+                smoke_tested.add(smoke_key)
+                print(f"PASS: {arch} {host} TCG paused-emulator/private-QMP smoke (no guest boot)")
             finally:
                 if process.poll() is None:
                     process.kill()

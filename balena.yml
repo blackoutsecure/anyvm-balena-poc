@@ -1,7 +1,7 @@
 ---
 name: AnyVM on balena - Community Preview
 type: sw.application
-version: 0.1.1
+version: 0.1.2
 description: >-
   Community-contributed by BlackOut Secure (https://blackoutsecure.app) for review
   by AnyVM (https://anyvm.org/) and @neilpang. Experimental and disabled by
@@ -19,6 +19,11 @@ data:
   - ANYVM_OS: freebsd
   - ANYVM_RELEASE: '15.1'
   - ANYVM_ACCELERATION: kvm
+  - ANYVM_CPU_TYPE: ''
+  - ANYVM_NETWORK_CARD: ''
+  - ANYVM_DISK_INTERFACE: ''
+  - ANYVM_ENABLE_IPV6: '0'
+  - ANYVM_DEBUG: '0'
   - ANYVM_BASE_URL: ''
   - ANYVM_BASE_SHA512: ''
   - ANYVM_BASE_SIZE: ''
