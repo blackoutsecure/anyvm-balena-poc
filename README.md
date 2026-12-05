@@ -26,6 +26,13 @@ private Unix socket; guest application forwarding is opt-in. The pinned AnyVM
 container still has third-party dependencies and requires vulnerability,
 license and provenance review.
 
+The adapter intercepts the pinned launcher's QEMU command to enforce these
+boundaries; it is an interim compatibility layer, not a new AnyVM API. A native
+AnyVM headless appliance mode exposing verified-image, private-management,
+required-KVM and graceful-shutdown controls could replace that interception.
+The balena App would then retain only device mapping, configuration, persistent
+storage and deployment wiring.
+
 ## Choose a target and prepare an image
 
 1. Use a disposable generic-amd64 device with working `/dev/kvm`, sufficient
@@ -135,7 +142,7 @@ its launcher; the App publisher maintains recipes, guest readiness, patching
 and vulnerability response; the operator owns credentials, workload access
 and backups. These are proposals, not vendor commitments. Validate lifecycle,
 update/reboot locks, restore, resource limits and each advertised OS/device
-pair before publishing. The private repo and logo must be accessible to any
+pair before publishing. The repository and logo must be accessible to any
 intended deployment workflow; a Hub display version does not pin the source
 fetched by a deploy button.
 

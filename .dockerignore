@@ -1,13 +1,7 @@
 .git
 .github
-.work
-artifacts
-docs
 tests
-scripts/test-smoke.sh
-scripts/package-marketplace.rb
 scripts/anyvm-profile.py
-scripts/device-check.py
 **/__pycache__
 **/*.pyc
 .DS_Store

@@ -1,7 +1,11 @@
 import hashlib
 import importlib.util
+import json
 from pathlib import Path
+import tempfile
+import threading
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,6 +68,56 @@ class RuntimeContract(unittest.TestCase):
         for forward in ("10022:22", "10023:23", "18080:80"):
             with self.subTest(forward=forward), self.assertRaises(ValueError):
                 runtime.forwards({"ANYVM_FORWARD_PORTS": forward})
+
+    def test_guest_readiness_requires_matching_identity(self):
+        cfg = runtime.config(settings())
+        payload = {"status": "ready", "guest_os": "FreeBSD", "architecture": "amd64"}
+        response = type("Response", (), {
+            "status": 200,
+            "__enter__": lambda self: self,
+            "__exit__": lambda self, *_: None,
+            "read": lambda self, _size: json.dumps(payload).encode(),
+        })()
+        opener = type("Opener", (), {"open": lambda self, *_args, **_kwargs: response})()
+        with patch.object(runtime.urllib.request, "build_opener", return_value=opener):
+            self.assertTrue(runtime.guest_readiness(cfg)[0])
+            payload["architecture"] = "arm64"
+            self.assertFalse(runtime.guest_readiness(cfg)[0])
+
+    def test_changed_profile_preserves_existing_disk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            (data / "profile.json").write_text(json.dumps({"os": "other"}))
+            (data / "disk.qcow2").write_bytes(b"sentinel")
+            with self.assertRaisesRegex(ValueError, "profile changed"):
+                runtime.prepare(runtime.config(settings()), data)
+            self.assertEqual((data / "disk.qcow2").read_bytes(), b"sentinel")
+
+    def test_graceful_stop_requires_acpi_and_clean_qemu_exit(self):
+        stop = threading.Event()
+        stop.set()
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            with patch.object(runtime.subprocess, "Popen") as popen:
+                popen.return_value.poll.side_effect = [None, 0, 0]
+                popen.return_value.returncode = 0
+                with patch.object(runtime, "qmp") as qmp:
+                    qmp.side_effect = lambda *_: (data / "qemu-exit.json").write_text(
+                        '{"returncode":0}'
+                    )
+                    self.assertEqual(runtime.supervise(["fixture"], {}, 1, data, stop), 0)
+                    qmp.assert_called_once_with("system_powerdown", data)
+
+    def test_unexpected_process_exit_is_not_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            with patch.object(runtime.subprocess, "Popen") as popen:
+                popen.return_value.poll.return_value = 0
+                popen.return_value.returncode = 0
+                with patch.object(runtime, "qmp") as qmp:
+                    with self.assertRaisesRegex(RuntimeError, "unexpected AnyVM exit"):
+                        runtime.supervise(["fixture"], {}, 1, data)
+                    qmp.assert_called_once_with("quit", data)
 
 
 if __name__ == "__main__":
