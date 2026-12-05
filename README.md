@@ -1,4 +1,4 @@
-![AnyVM on balena: community preview](https://raw.githubusercontent.com/blackoutsecure/anyvm-balena-poc/main/assets/marketplace-banner.png)
+![AnyVM on balena: community preview](https://raw.githubusercontent.com/blackoutsecure/anyvm-balena-poc/42a9c89b331ab95a2031a344c40b63494d91e787/assets/marketplace-banner.png)
 
 # AnyVM on balena — Community Preview
 
@@ -24,6 +24,8 @@ below before deploying. The service remains disabled until configured.
 The project icon is an original community-preview design, not an official
 AnyVM or balena logo. The manifest references the 512 × 512 PNG; the optional
 banner is for the README or sharing and is not a balenaHub manifest asset.
+Both displayed images use pinned repository revisions. When replacing either,
+publish the new image first, then update its URL to that revision.
 
 * Icon: [PNG](logo.png) · [editable SVG](logo.svg)
 * Banner: [PNG](assets/marketplace-banner.png) · [SVG source](assets/marketplace-banner.svg)

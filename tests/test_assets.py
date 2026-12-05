@@ -15,7 +15,10 @@ class MarketplaceAssets(unittest.TestCase):
                 self.assertEqual(header[:8], b"\x89PNG\r\n\x1a\n")
                 self.assertEqual(struct.unpack(">II", header[16:24]), size)
         manifest = (ROOT / "balena.yml").read_text()
-        self.assertIn("/main/logo.png", manifest)
+        self.assertRegex(
+            manifest,
+            r"https://raw\.githubusercontent\.com/blackoutsecure/anyvm-balena-poc/[0-9a-f]{40}/logo\.png",
+        )
 
     def test_banner_source_references_packaged_artwork(self):
         root = ET.parse(ROOT / "assets/marketplace-banner.svg").getroot()
