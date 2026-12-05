@@ -282,6 +282,10 @@ AnyVM container for its architecture. When `ANYVM_GUEST_ARCH` is unset, the
 adapter selects its native container architecture; the profile helper can set
 it explicitly. An explicit mismatch fails the native KVM check. Use a reviewed
 qcow2 for that architecture and a separate data volume per guest/profile.
+Each balenaCloud App or fleet has one default architecture; the deploy button
+builds the repository for the chosen fleet rather than converting an existing
+AMD64 App release into ARM64. The ARM64 build has passed a cloud draft build,
+but deployment and guest behavior are not yet verified.
 
 ARM64 remains **unvalidated on hardware**. It requires an ARM64 UEFI-bootable
 guest, compatible KVM/vGIC, suitable firmware, and sufficient resources. A
