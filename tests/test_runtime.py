@@ -21,6 +21,7 @@ def settings(**overrides):
         "ANYVM_ENABLE_EXPERIMENTAL": "1",
         "ANYVM_OS": "freebsd",
         "ANYVM_RELEASE": "15.1",
+        "ANYVM_GUEST_ARCH": "x86_64",
         "ANYVM_BASE_URL": "https://images.example.org/approved.qcow2",
         "ANYVM_BASE_SHA512": hashlib.sha512(b"base").hexdigest(),
         "ANYVM_BASE_SIZE": "4",
@@ -41,6 +42,17 @@ def upstream_arguments():
 
 
 class RuntimeContract(unittest.TestCase):
+    def test_guest_architecture_defaults_to_native_and_rejects_unknown(self):
+        env = settings()
+        del env["ANYVM_GUEST_ARCH"]
+        for machine, expected in (("x86_64", "x86_64"), ("amd64", "x86_64"),
+                                  ("aarch64", "aarch64"), ("arm64", "aarch64")):
+            with self.subTest(machine=machine), patch.object(runtime.platform, "machine", return_value=machine):
+                self.assertEqual(runtime.config(env)["arch"], expected)
+        with patch.object(runtime.platform, "machine", return_value="armv7l"):
+            with self.assertRaisesRegex(ValueError, "ANYVM_GUEST_ARCH"):
+                runtime.config(env)
+
     def test_disabled_and_invalid_image_inputs_fail_closed(self):
         with self.assertRaises(PermissionError):
             runtime.config({})

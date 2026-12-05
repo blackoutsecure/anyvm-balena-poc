@@ -58,8 +58,9 @@ storage and deployment wiring.
 ## Choose a target and prepare an image
 
 1. Use a disposable generic-amd64 device with working `/dev/kvm`, sufficient
-   storage and memory, and Supervisor 14.10.11 or newer. Host and guest
-   architectures must match. The default profile does not fall back to TCG.
+   storage and memory, and Supervisor 14.10.11 or newer. Generic-aarch64 is
+   also selectable but has not been validated on hardware. Host and guest
+   architectures must match. The profile does not fall back to TCG.
 2. Obtain and independently approve a standalone, pre-provisioned qcow2 image.
    No guest image or credentials are bundled. Confirm its license, provenance,
    updates, unique credentials, ACPI shutdown, serial console, supported virtual
@@ -76,6 +77,11 @@ storage and deployment wiring.
    This is a contract for a service **you add to the image**, not an AnyVM
    built-in. Readiness is guest-reported, not authenticated workload health.
    A guest without this contract will not become ready.
+
+   For a minimal, optional example using Python 3 rather than an OS-specific
+   web server, see [examples/hello-world](examples/hello-world/README.md). It
+   is not installed automatically and requires a compatible Python runtime in
+   the guest; it is not verified across the guest catalog.
 4. Host the exact reviewed qcow2 bytes at an HTTPS URL without embedded
    credentials, query parameters, or fragments. On a machine with Python 3 and
    `qemu-img`, generate the non-secret service variables:
@@ -174,15 +180,16 @@ upstream catalog entries, not tested capabilities of this App.
   guest patching, backup, Supervisor API access, automatic injection of balena
   variables into a guest, or automatic update/reboot lock is implemented.
   Secrets and guest configuration must be provisioned by the operator.
-* **Other devices and images:** only the default generic-amd64 App manifest is
-  advertised. The alternate ARM64 profile is unvalidated; other boards and
-  device types must not be assumed compatible. A supplied image must satisfy
-  the stated image, architecture, networking, readiness and shutdown contracts.
+* **Other devices and images:** the manifest offers generic-amd64 and the
+  unvalidated generic-aarch64 target. Other boards and device types must not be
+  assumed compatible. A supplied image must satisfy the stated image,
+  architecture, networking, readiness and shutdown contracts.
 
 ## Build and deploy privately
 
-Review the source, then create a **private** generic-amd64 balena fleet and
-build this repository into it using the balena CLI:
+Review the source, then create a **private** generic-amd64 fleet (or an
+experimental generic-aarch64 fleet) and build this repository into it using
+the balena CLI:
 
 ```sh
 balena push YOUR_ORG/YOUR_FLEET --draft --source .
@@ -198,7 +205,7 @@ restart a service; use a maintenance window and preserve guest state.
 | --- | --- | --- |
 | `ANYVM_ENABLE_EXPERIMENTAL` | `0` | Set `1` to enable this experimental service |
 | `ANYVM_OS`, `ANYVM_RELEASE` | `freebsd`, `15.1` in the manifest | Select an explicit guest and release; a selector is not an installer |
-| `ANYVM_GUEST_ARCH` | `x86_64` | Must match the host; `aarch64` is experimental |
+| `ANYVM_GUEST_ARCH` | native container architecture | Optional explicit `x86_64` or `aarch64`; must match the host. ARM64 is experimental |
 | `ANYVM_BASE_URL`, `ANYVM_BASE_SHA512`, `ANYVM_BASE_SIZE` | empty | Reviewed HTTPS image URL, lowercase SHA-512 and exact byte size |
 | `ANYVM_MEMORY_MB`, `ANYVM_CPUS` | `1024`, `2` | Guest allocation; separate from container limits |
 | `ANYVM_READINESS_PORT`, `ANYVM_READINESS_TIMEOUT` | `8080`, `1200` | Guest readiness port and startup deadline in seconds |
@@ -230,16 +237,59 @@ must be protected. There is no automatic backup, migration, rollback or guest
 update mechanism. App-update and host-reboot locks are not automatically held;
 forced updates and power loss require a recovery plan.
 
-## ARM64 and other devices
+## Architectures and device selection
 
-`docker-compose.arm64.yml` is an **unvalidated** native ARM64 profile. It
-requires an ARM64 UEFI-bootable guest, compatible KVM/vGIC, suitable firmware,
-and sufficient resources. A board-specific image is not necessarily a QEMU
-`virt` guest. For a separate ARM64 App source, place that file at the source
-root as `docker-compose.yml` and change `balena.yml`'s default and supported
-device types to `generic-aarch64`; review the description too. Use a new
-volume. Do not merge the two Compose files or assume any Raspberry Pi, Jetson,
-or other device is supported without an actual boot and lifecycle test.
+balenaOS supports more than two CPU architectures. The
+[balena device-type API](https://docs.balena.io/reference/api/resources/device_type)
+links device types to CPU architectures, and the public
+[`cpu_architecture` API](https://api.balena-cloud.com/v7/cpu_architecture)
+lists the following. balena's
+[base-image architecture guide](https://docs.balena.io/reference/base-images/balena-base-images#choose-the-right-device-architecture)
+describes the Docker names. The AnyVM column reflects its
+[v0.7.8 guest matrix](https://github.com/anyvm-org/anyvm/blob/v0.7.8/README.md),
+not a claim that every guest boots here.
+
+| balena architecture | Docker name | AnyVM relationship | This adapter |
+| --- | --- | --- | --- |
+| `amd64` | `linux/amd64` | `x86_64`; AnyVM also has some i386 guests | Native `x86_64` mapped; one FreeBSD guest tested. i386 guests not mapped |
+| `aarch64` | `linux/arm64` | `aarch64`; AnyVM also has a special armv7 RISC OS guest | Native `aarch64` mapped experimentally; no hardware boot test. RISC OS not mapped |
+| `armv7hf` | `linux/arm/v7` | AnyVM's armv7 RISC OS uses a special fixed emulated board; this does not establish support for 32-bit balena hosts | Not mapped: no 32-bit host image/profile or native KVM contract |
+| `rpi` | `linux/arm/v6` | No matching native ARMv6 guest in the pinned AnyVM catalog | Not mapped: no 32-bit host image/profile or native KVM contract |
+| `i386` | `linux/386` | AnyVM has i386 guests, but its documented KVM host matrix targets 64-bit hosts | Not mapped: no 32-bit host image/profile or native KVM contract |
+| `i386-nlp` | 32-bit x86 variant | Legacy API device architecture; not a separate AnyVM guest architecture | Not mapped: no 32-bit host image/profile or native KVM contract |
+
+The CLI command `balena device-type list --json` lists currently supported
+device types; `--all` includes historical types. Architecture availability does
+not imply a particular device supports KVM. A balenaOS device image, container
+image, and VM qcow2 are different artifacts: choosing a device type does not
+provide a guest image.
+
+AnyVM's `--arch` selects the **guest** architecture. Upstream can run
+non-native guests with QEMU's TCG software emulation where its host matrix and
+required QEMU/firmware permit it; its
+[documentation](https://anyvm.org/docs/#release) estimates roughly 10–50 times
+slower than hardware acceleration. That is an upstream estimate, not a
+measurement on balena devices. For this preview, the adapter intentionally
+requires native KVM and rejects TCG: cross-architecture emulation is an
+unimplemented adapter option, **not** an AnyVM limitation. Adding it safely
+would require separate profiles, QEMU/firmware, resource and timeout limits,
+and per-guest/device validation.
+
+The same Deploy with balena button offers `generic-amd64` by default and
+`generic-aarch64` as an experimental choice. Select a matching device type;
+the shared Compose file and balena Dockerfile template choose the pinned
+AnyVM container for its architecture. When `ANYVM_GUEST_ARCH` is unset, the
+adapter selects its native container architecture; the profile helper can set
+it explicitly. An explicit mismatch fails the native KVM check. Use a reviewed
+qcow2 for that architecture and a separate data volume per guest/profile.
+
+ARM64 remains **unvalidated on hardware**. It requires an ARM64 UEFI-bootable
+guest, compatible KVM/vGIC, suitable firmware, and sufficient resources. A
+board-specific image is not necessarily a QEMU `virt` guest. Generic device
+selection does not guarantee `/dev/kvm` or hardware compatibility; do not
+assume any Raspberry Pi, Jetson, or other device is supported without an
+actual boot and lifecycle test. The 32-bit and cross-architecture paths are
+not implemented.
 
 ## Proposal to balena and AnyVM
 
@@ -264,15 +314,16 @@ fetched by a deploy button.
 ```sh
 python3 -m unittest discover -s tests
 docker compose -f docker-compose.yml config
-docker compose -f docker-compose.arm64.yml config
-docker buildx build --platform linux/amd64 -f Dockerfile.anyvm -t anyvm-balena:preview --load .
+balena build . --deviceType generic-amd64 --arch amd64 --projectName anyvm-amd64
 docker run --rm -i --network none --entrypoint python3 \
-  anyvm-balena:preview - < tests/upstream_contract.py
+  anyvm-amd64_anyvm:latest - < tests/upstream_contract.py
 ```
 
-For the same no-boot contract check on ARM64, build the alternate profile's
-`BASE_IMAGE` for `linux/arm64` and run the fixture in that image on an ARM64
-host or an appropriately configured emulator. These checks simulate host
+For the same no-boot contract check on ARM64, use
+`balena build . --deviceType generic-aarch64 --arch aarch64 --projectName anyvm-arm64`
+and run the fixture in `anyvm-arm64_anyvm:latest` on an ARM64 host or an
+appropriately configured emulator. Check each resulting image's architecture
+with `docker image inspect`. These checks simulate host
 characteristics and intercept QEMU: they do not exercise KVM or prove a guest
 can boot. The x86 check also simulates the LiberNT nested AMD Hyper-V fallback
 and verifies that the adapter rejects TCG.

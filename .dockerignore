@@ -1,6 +1,7 @@
 .git
 .github
 tests
+examples
 assets
 logo.svg
 logo.png

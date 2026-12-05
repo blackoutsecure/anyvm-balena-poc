@@ -1,5 +1,11 @@
-ARG BASE_IMAGE=ghcr.io/anyvm-org/anyvm@sha256:751610392bed43971ebf0d027609424b3c68cc0f1345f29cfad49ab082aacc7c
-FROM ${BASE_IMAGE}
+ARG BALENA_ARCH=%%BALENA_ARCH%%
+FROM ghcr.io/anyvm-org/anyvm@sha256:751610392bed43971ebf0d027609424b3c68cc0f1345f29cfad49ab082aacc7c AS base-amd64
+FROM ghcr.io/anyvm-org/anyvm@sha256:de20c65c3af03424462064e699fa6c6ebd12afd7d707657f2fc57c5ca384bb09 AS base-aarch64
+FROM scratch AS base-armv7hf
+FROM scratch AS base-rpi
+FROM scratch AS base-i386
+FROM scratch AS base-i386-nlp
+FROM base-${BALENA_ARCH}
 
 ADD https://github.com/anyvm-org/anyvm/releases/download/v0.7.8/anyvm.py /opt/balena-anyvm/upstream.py
 ADD https://raw.githubusercontent.com/anyvm-org/anyvm/v0.7.8/LICENSE /opt/balena-anyvm/ANYVM-LICENSE

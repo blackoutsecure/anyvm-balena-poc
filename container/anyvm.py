@@ -106,7 +106,10 @@ def config(env):
     release = env.get("ANYVM_RELEASE", "")
     digest = env.get("ANYVM_BASE_SHA512", "")
     url = env.get("ANYVM_BASE_URL", "")
-    arch = env.get("ANYVM_GUEST_ARCH", "x86_64")
+    arch = env.get("ANYVM_GUEST_ARCH")
+    if arch is None:
+        machine = platform.machine()
+        arch = next((name for name, aliases in ARCHITECTURES.items() if machine in aliases), "")
     gic = env.get("ANYVM_ARM_GIC", "host")
     parsed = urllib.parse.urlsplit(url)
     if guest not in GUESTS:

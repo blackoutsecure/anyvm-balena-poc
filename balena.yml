@@ -5,13 +5,14 @@ version: 0.1.0
 description: >-
   Community-contributed by BlackOut Secure (https://blackoutsecure.app) for review
   by AnyVM (https://anyvm.org/) and @neilpang. Experimental and disabled by
-  default; requires a reviewed x86-64 qcow2 and generic-amd64 with KVM. Not an
-  official product.
+  default; requires a reviewed native-architecture qcow2 and KVM. ARM64 is
+  unvalidated on hardware. Not an official product.
 joinable: false
 data:
   defaultDeviceType: generic-amd64
   supportedDeviceTypes:
   - generic-amd64
+  - generic-aarch64
   applicationEnvironmentVariables:
   - ANYVM_ENABLE_EXPERIMENTAL: '0'
   - ANYVM_OS: freebsd
