@@ -15,3 +15,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -v
       - run: docker compose -f docker-compose.yml config -q
       - run: docker compose -f docker-compose.arm64.yml config -q
+      - run: docker build -f Dockerfile.anyvm -t anyvm-balena:contract .
+      - run: |
+          docker run --rm -i --network none --entrypoint python3 \
+            anyvm-balena:contract - < tests/upstream_contract.py

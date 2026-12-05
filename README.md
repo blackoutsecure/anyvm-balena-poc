@@ -49,10 +49,11 @@ storage and deployment wiring.
    {"status":"ready","guest_os":"FreeBSD","architecture":"amd64"}
    ```
 
-   For another selector, the OS must match the selector's canonical name
-   (`OpenBSD`, `NetBSD`, `Alpine`, `Debian`, or `Ubuntu`) and architecture
-   must be `amd64` or `arm64`. Readiness is guest-reported, not authenticated
-   workload health. A guest without this contract will not become ready.
+   For another selector, use the exact `guest_os` name in the catalog below;
+   `architecture` must be `amd64` or `arm64` to match the selected guest.
+   This is a contract for a service **you add to the image**, not an AnyVM
+   built-in. Readiness is guest-reported, not authenticated workload health.
+   A guest without this contract will not become ready.
 4. Host the exact reviewed qcow2 bytes at an HTTPS URL without embedded
    credentials, query parameters, or fragments. On a machine with Python 3 and
    `qemu-img`, generate the non-secret service variables:
@@ -65,6 +66,95 @@ storage and deployment wiring.
 
    The helper does not upload the image or establish its provenance. Verify
    the expected SHA-512 independently. Do not source its output as shell code.
+
+## Guest catalog and selection
+
+Run `python3 scripts/anyvm-profile.py --list` to see the selectable
+`ANYVM_OS` values, exact readiness names and mapped architectures. Select one
+with `--os` and `--arch` when generating the variables above, or set those
+variables explicitly. The deploy dialog pre-populates variables from
+`balena.yml`; it is not an OS dropdown or guest installer. Availability of a
+selector does not supply or verify an image, release, firmware, drivers, guest
+service, security updates, or device compatibility.
+
+The table covers every selector in the pinned
+[AnyVM v0.7.8 catalog](https://github.com/anyvm-org/anyvm/blob/v0.7.8/README.md).
+**Mapped** means the adapter accepts a native-architecture custom image and
+the upstream QEMU command construction passed an isolated interception test;
+it does **not** mean that OS booted, is functional or is vendor-supported on
+balena. Only the single FreeBSD/amd64 combination described above was actually
+booted. All other combinations, including every ARM64 combination, require
+guest and device acceptance. Even upstream-listed architectures may differ by
+release; verify the particular image independently.
+
+| `ANYVM_OS` | Readiness `guest_os` | Mapped native guest architectures | Notes |
+| --- | --- | --- | --- |
+| `freebsd` | `FreeBSD` | x86_64, aarch64 | One x86_64 guest tested |
+| `hardenedbsd` | `HardenedBSD` | x86_64 | Experimental |
+| `hyprbsd` | `HyprBSD` | x86_64 | No graphical console |
+| `opnsense` | `OPNsense` | x86_64 | No WAN/LAN or firewall passthrough |
+| `ghostbsd` | `GhostBSD` | x86_64 | No graphical console |
+| `midnightbsd` | `MidnightBSD` | x86_64 | Experimental |
+| `nextbsd` | `NextBSD` | x86_64, aarch64 | Experimental |
+| `openbsd` | `OpenBSD` | x86_64, aarch64 | Experimental |
+| `netbsd` | `NetBSD` | x86_64, aarch64 | Experimental |
+| `dragonflybsd` | `DragonFlyBSD` | x86_64 | Experimental |
+| `solaris` | `Solaris` | x86_64 | Verify image licensing |
+| `omnios` | `OmniOS` | x86_64 | Experimental |
+| `openindiana` | `OpenIndiana` | x86_64 | Experimental |
+| `tribblix` | `Tribblix` | x86_64 | Experimental |
+| `haiku` | `Haiku` | x86_64 | No graphical console |
+| `ubuntu` | `Ubuntu` | x86_64, aarch64 | Experimental |
+| `debian` | `Debian` | x86_64, aarch64 | Experimental |
+| `rockylinux` | `Rocky Linux` | x86_64, aarch64 | Experimental |
+| `almalinux` | `AlmaLinux` | x86_64, aarch64 | Experimental |
+| `openeuler` | `openEuler` | x86_64, aarch64 | Experimental |
+| `alpine` | `Alpine` | x86_64, aarch64 | Experimental |
+| `blissos` | `BlissOS` | x86_64 | No graphical console |
+| `hurd` | `GNU Hurd` | x86_64 | Its upstream i386 image is not mapped |
+| `plan9` | `Plan 9` | x86_64 | Upstream telnet integration is not exposed |
+| `reactos` | — | Not mapped | Upstream image is i386; this adapter only selects native x86_64 or aarch64 |
+| `libernt` | `LiberNT` | x86_64, aarch64 | Upstream guest-agent transport is not exposed; KVM is required even where upstream would fall back to TCG |
+| `riscos` | — | Not mapped | Upstream guest is armv7 on a fixed emulated board; this adapter uses native aarch64 `virt`, not that machine |
+| `redox` | `Redox` | x86_64 | Upstream guest-agent transport is not exposed |
+
+This adapter deliberately does not map i386, armv7, riscv64, s390x,
+powerpc64/ppc64le, sparc64 or loongarch64, nor cross-architecture emulation:
+the enforced launcher and device profiles are native x86_64/aarch64 KVM only.
+Upstream guest-architecture availability is not a guarantee of matching
+balena hardware, firmware or an acceptable image. The special transport notes
+are limitations, not evidence that the required HTTP readiness service exists
+for those guests.
+
+For clarity, the upstream v0.7.8 matrix additionally lists these combinations,
+none of which this App maps: FreeBSD on riscv64 and powerpc64; OpenBSD and
+NetBSD on riscv64 and sparc64; Ubuntu on riscv64, powerpc64 and s390x;
+Debian on riscv64 (13 only) and ppc64le; Rocky Linux and AlmaLinux on ppc64le
+(10 only) and s390x; openEuler on riscv64 and loongarch64; Alpine on riscv64
+(3.24 only); Hurd and ReactOS on i386; and RISC OS on armv7. These are
+upstream catalog entries, not tested capabilities of this App.
+
+## What is not integrated
+
+* **Marketplace publication and automatic guest provisioning:** this public
+  repository is a deployable proposal, not a published balenaHub listing.
+  It does not import AnyVM's catalog images, inject credentials, install an OS,
+  or offer a native picker. Upstream shared credentials are not used.
+* **Display and management:** VNC, graphical desktops, interactive serial,
+  SSH/telnet publication and upstream special guest-agent transports are not
+  exposed. Desktop-oriented guests are therefore headless experiments only.
+* **Networking and hardware:** only QEMU user-mode networking and explicitly
+  configured TCP forwards are provided; no bridged networking, multiple NICs,
+  UDP forwards, USB, GPU, physical NIC or other hardware passthrough is mapped.
+  A firewall guest cannot manage a physical WAN/LAN using this profile.
+* **Host and lifecycle integration:** no host reboot, disk reformat, automatic
+  guest patching, backup, Supervisor API access, automatic injection of balena
+  variables into a guest, or automatic update/reboot lock is implemented.
+  Secrets and guest configuration must be provisioned by the operator.
+* **Other devices and images:** only the default generic-amd64 App manifest is
+  advertised. The alternate ARM64 profile is unvalidated; other boards and
+  device types must not be assumed compatible. A supplied image must satisfy
+  the stated image, architecture, networking, readiness and shutdown contracts.
 
 ## Build and deploy privately
 
@@ -153,7 +243,14 @@ python3 -m unittest discover -s tests
 docker compose -f docker-compose.yml config
 docker compose -f docker-compose.arm64.yml config
 docker buildx build --platform linux/amd64 -f Dockerfile.anyvm -t anyvm-balena:preview --load .
+docker run --rm -i --network none --entrypoint python3 \
+  anyvm-balena:preview - < tests/upstream_contract.py
 ```
+
+For the same no-boot contract check on ARM64, build the alternate profile's
+`BASE_IMAGE` for `linux/arm64` and run the fixture in that image on an ARM64
+host or an appropriately configured emulator. These checks intercept QEMU:
+they do not exercise KVM or prove a guest can boot.
 
 The bundled runtime uses AnyVM v0.7.8 and an architecture-specific pinned
 upstream container. Review all licenses and generate an SBOM before

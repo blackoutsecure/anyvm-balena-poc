@@ -19,11 +19,43 @@ import urllib.request
 ROOT = Path("/opt/balena-anyvm")
 DATA = Path("/data")
 STOP = threading.Event()
-GUESTS = ("freebsd", "openbsd", "netbsd", "alpine", "debian", "ubuntu")
 ARCHITECTURES = {"x86_64": ("x86_64", "amd64"), "aarch64": ("aarch64", "arm64")}
 GUEST_NAMES = {
-    "freebsd": "FreeBSD", "openbsd": "OpenBSD", "netbsd": "NetBSD",
-    "alpine": "Alpine", "debian": "Debian", "ubuntu": "Ubuntu",
+    "freebsd": "FreeBSD",
+    "hardenedbsd": "HardenedBSD",
+    "hyprbsd": "HyprBSD",
+    "opnsense": "OPNsense",
+    "ghostbsd": "GhostBSD",
+    "midnightbsd": "MidnightBSD",
+    "nextbsd": "NextBSD",
+    "openbsd": "OpenBSD",
+    "netbsd": "NetBSD",
+    "dragonflybsd": "DragonFlyBSD",
+    "solaris": "Solaris",
+    "omnios": "OmniOS",
+    "openindiana": "OpenIndiana",
+    "tribblix": "Tribblix",
+    "haiku": "Haiku",
+    "ubuntu": "Ubuntu",
+    "debian": "Debian",
+    "rockylinux": "Rocky Linux",
+    "almalinux": "AlmaLinux",
+    "openeuler": "openEuler",
+    "alpine": "Alpine",
+    "blissos": "BlissOS",
+    "hurd": "GNU Hurd",
+    "plan9": "Plan 9",
+    "libernt": "LiberNT",
+    "redox": "Redox",
+}
+GUESTS = tuple(GUEST_NAMES)
+ARM64_GUESTS = frozenset((
+    "freebsd", "nextbsd", "openbsd", "netbsd", "ubuntu", "debian",
+    "rockylinux", "almalinux", "openeuler", "alpine", "libernt",
+))
+GUEST_ARCHITECTURES = {
+    guest: ("x86_64", "aarch64") if guest in ARM64_GUESTS else ("x86_64",)
+    for guest in GUESTS
 }
 GUEST_ARCH_NAMES = {"x86_64": "amd64", "aarch64": "arm64"}
 READINESS_HOST_PORT = 18080
@@ -81,6 +113,8 @@ def config(env):
         raise ValueError("ANYVM_OS must be one of: " + ", ".join(GUESTS))
     if arch not in ARCHITECTURES:
         raise ValueError("ANYVM_GUEST_ARCH must be x86_64 or aarch64")
+    if arch not in GUEST_ARCHITECTURES[guest]:
+        raise ValueError(f"{guest} is not mapped for {arch}; see the guest catalog")
     if gic not in ("host", "2", "3"):
         raise ValueError("ANYVM_ARM_GIC must be host, 2 or 3")
     if arch != "aarch64" and gic != "host":

@@ -2,6 +2,8 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -83,6 +85,22 @@ class RuntimeContract(unittest.TestCase):
             self.assertTrue(runtime.guest_readiness(cfg)[0])
             payload["architecture"] = "arm64"
             self.assertFalse(runtime.guest_readiness(cfg)[0])
+            cfg = runtime.config(settings(ANYVM_OS="rockylinux", ANYVM_GUEST_ARCH="aarch64"))
+            payload.update(guest_os="Rocky Linux", architecture="arm64")
+            self.assertTrue(runtime.guest_readiness(cfg)[0])
+            payload["guest_os"] = "rockylinux"
+            self.assertFalse(runtime.guest_readiness(cfg)[0])
+
+    def test_guest_catalog_architecture_and_identity(self):
+        for guest, name in runtime.GUEST_NAMES.items():
+            for arch in runtime.GUEST_ARCHITECTURES[guest]:
+                with self.subTest(guest=guest, arch=arch):
+                    cfg = runtime.config(settings(ANYVM_OS=guest, ANYVM_GUEST_ARCH=arch))
+                    self.assertEqual(cfg["os"], guest)
+                    self.assertTrue(name)
+        for guest, arch in (("haiku", "aarch64"), ("reactos", "x86_64"), ("riscos", "aarch64")):
+            with self.subTest(guest=guest, arch=arch), self.assertRaises(ValueError):
+                runtime.config(settings(ANYVM_OS=guest, ANYVM_GUEST_ARCH=arch))
 
     def test_changed_profile_preserves_existing_disk(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -118,6 +136,21 @@ class RuntimeContract(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "unexpected AnyVM exit"):
                         runtime.supervise(["fixture"], {}, 1, data)
                     qmp.assert_called_once_with("quit", data)
+
+    def test_profile_list_matches_runtime_selectors(self):
+        helper = ROOT / "scripts/anyvm-profile.py"
+        result = subprocess.run(
+            [sys.executable, str(helper), "--list"],
+            check=True, capture_output=True, text=True,
+        )
+        self.assertEqual(
+            result.stdout.splitlines(),
+            [f"{guest}\t{runtime.GUEST_NAMES[guest]}\t{', '.join(runtime.GUEST_ARCHITECTURES[guest])}"
+             for guest in runtime.GUESTS],
+        )
+        missing = subprocess.run([sys.executable, str(helper)], capture_output=True, text=True)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("image, --url, --os, and --release are required", missing.stderr)
 
 
 if __name__ == "__main__":

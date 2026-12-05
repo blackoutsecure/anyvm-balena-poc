@@ -17,13 +17,22 @@ spec.loader.exec_module(runtime)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("image", type=Path, help="Local reviewed standalone qcow2")
-    parser.add_argument("--url", required=True, help="Public HTTPS URL serving these exact bytes")
-    parser.add_argument("--os", required=True, choices=runtime.GUESTS)
-    parser.add_argument("--release", required=True)
+    parser.add_argument("image", type=Path, nargs="?", help="Local reviewed standalone qcow2")
+    parser.add_argument("--list", action="store_true", help="List selectable guest profiles")
+    parser.add_argument("--url", help="HTTPS URL serving these exact bytes")
+    parser.add_argument("--os", choices=runtime.GUESTS)
+    parser.add_argument("--release")
     parser.add_argument("--arch", choices=tuple(runtime.ARCHITECTURES), default="x86_64")
     parser.add_argument("--gic", choices=("host", "2", "3"), default="host")
     args = parser.parse_args()
+    if args.list:
+        if args.image or args.url or args.os or args.release or args.arch != "x86_64" or args.gic != "host":
+            parser.error("--list cannot be combined with image or profile options")
+        for guest in runtime.GUESTS:
+            print(f"{guest}\t{runtime.GUEST_NAMES[guest]}\t{', '.join(runtime.GUEST_ARCHITECTURES[guest])}")
+        return 0
+    if not all((args.image, args.url, args.os, args.release)):
+        parser.error("image, --url, --os, and --release are required unless --list is used")
     try:
         info = subprocess.run(
             ["qemu-img", "info", "--output=json", str(args.image)],
