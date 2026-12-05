@@ -195,6 +195,46 @@ Debian on riscv64 (13 only) and ppc64le; Rocky Linux and AlmaLinux on ppc64le
 (3.24 only); Hurd and ReactOS on i386; and RISC OS on armv7. These are
 upstream catalog entries, not tested capabilities of this App.
 
+### Guest-specific compatibility notes
+
+Review the upstream [guest notes](https://anyvm.org/docs/guests.html) and the
+relevant builder's release information before preparing an image. Their boot,
+desktop, SSH and sync results describe **upstream AnyVM**, not necessarily
+this headless adapter. The live documentation may describe a newer launcher
+than the pinned v0.7.8. In particular:
+
+* **Shutdown on ACPI-disabled machines:** pinned AnyVM sets `acpi=off` for
+  riscv64 guests, OpenBSD/aarch64 before 7.4 and NetBSD/aarch64 9.x. Its
+  source warns that `system_powerdown` may not reach those guests. The adapter
+  relies on that QMP request; graceful shutdown is **not established** for
+  these profiles. A timeout is reported as failure and forced cleanup can
+  leave guest state needing recovery. Do not use valuable state until the
+  specific image/device has passed a shutdown and restore test.
+* **Custom images differ from builder releases:** the `--qcow2` path skips
+  upstream's downloaded guest profile, so profile-provided machine, disk and
+  NIC settings are not automatically imported. AnyVM's built-in OS/release
+  fallbacks still apply where coded, but review the exact image's boot mode,
+  drivers, network and powerdown behavior. In pinned upstream, the automatic
+  SeaBIOS adjustment for FreeBSD 10/11 is in the release-download path, not
+  the custom-qcow2 path; do not assume those old images boot here.
+* **RISC-V, POWER and ARM64:** upstream documents release-specific CPU,
+  firmware and QEMU requirements. Leave adapter overrides empty unless the
+  image needs a reviewed option; preserve automatic guest-specific defaults.
+  The adapter fixes ARM64 and RISC-V firmware to files in the pinned container,
+  rather than following an automatic upstream firmware download.
+* **Desktop and special-transport guests:** HyprBSD, GhostBSD, BlissOS and
+  similar graphical images have no exposed desktop here. Plan 9, LiberNT
+  and Redox use upstream guest transports that this adapter does not expose.
+  Redox's upstream boot-menu keypress automation is also unavailable here.
+  No catalog entry guarantees a compatible HTTP readiness service.
+* **Memory and CPU caps:** upstream may lower requested resources for some
+  guests, including Hurd, LiberNT and POWER TCG. The container's separate
+  memory/CPU caps still apply; leave room for QEMU and the host.
+
+These are known review points, not a complete compatibility certification.
+Avoid automatically enabling privileged mounts, guest credentials, desktops,
+or downloaded QEMU/firmware merely because an upstream guest supports them.
+
 ## What is not integrated
 
 * **Marketplace publication and automatic guest provisioning:** this public
