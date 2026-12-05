@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title description">
+  <title id="title">AnyVM on balena community preview</title>
+  <desc id="description">An independent proof of concept for running operator-supplied virtual machines on balenaOS.</desc>
+  <defs>
+    <linearGradient id="shade" x1="0" x2="1" y1="0" y2="0">
+      <stop stop-color="#0a1922" stop-opacity=".97"/>
+      <stop offset=".43" stop-color="#0a1922" stop-opacity=".84"/>
+      <stop offset=".66" stop-color="#0a1922" stop-opacity=".04"/>
+      <stop offset="1" stop-color="#0a1922" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <image href="marketplace-art.jpg" x="0" y="0" width="1200" height="630" preserveAspectRatio="xMidYMid slice"/>
+  <rect width="1200" height="630" fill="url(#shade)"/>
+  <rect x="68" y="105" width="205" height="34" rx="17" fill="#132f3d" stroke="#477184"/>
+  <text x="170.5" y="127" fill="#d0e8eb" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="700" letter-spacing="1.5">COMMUNITY PREVIEW</text>
+  <text x="66" y="253" fill="#f3f8fa" font-family="Arial, Helvetica, sans-serif" font-size="86" font-weight="700" letter-spacing="-2">AnyVM</text>
+  <text x="70" y="309" fill="#c5dbe2" font-family="Arial, Helvetica, sans-serif" font-size="42" font-weight="500">on balena</text>
+  <path d="M70 347h275" stroke="#77cbd1" stroke-width="2"/>
+  <text x="70" y="390" fill="#c3d6dd" font-family="Arial, Helvetica, sans-serif" font-size="23">Virtual machines at the edge.</text>
+  <text x="70" y="545" fill="#94b1bf" font-family="Arial, Helvetica, sans-serif" font-size="16" letter-spacing="1">INDEPENDENT PROOF OF CONCEPT</text>
+</svg>

@@ -17,8 +17,7 @@ RUN echo 'a6160c81469c5bbc97c76f2ddbc60b1b82757636cd1f637e64e3610e051d6899  /opt
 
 WORKDIR /data
 ENV ANYVM_VER=0.7.8 WORKDIR=/data
-LABEL org.opencontainers.image.title="BlackOut Secure AnyVM catalog experiment" \
-      org.opencontainers.image.vendor="BlackOut Secure" \
+LABEL org.opencontainers.image.title="AnyVM on balena community preview" \
       org.opencontainers.image.source="https://github.com/blackoutsecure/anyvm-balena-poc" \
       org.opencontainers.image.version="0.1.0" \
       org.opencontainers.image.licenses="NOASSERTION" \

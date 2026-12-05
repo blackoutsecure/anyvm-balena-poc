@@ -1,6 +1,9 @@
 .git
 .github
 tests
+assets
+logo.svg
+logo.png
 scripts/anyvm-profile.py
 **/__pycache__
 **/*.pyc

@@ -1,12 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title description">
-  <title id="title">BlackOut Secure VM application</title>
-  <desc id="description">Repository-authored BlackOut Secure wordmark and VM symbol, not the canonical shield logo.</desc>
-  <rect width="512" height="512" rx="32" fill="#070B12"/>
-  <path d="M48 56H464" stroke="#506A87"/>
-  <path d="M48 56H216" stroke="#A3E635" stroke-width="5"/>
-  <rect x="144" y="106" width="224" height="164" rx="16" fill="#0D1420" stroke="#22D3EE" stroke-width="3"/>
-  <text x="256" y="216" text-anchor="middle" fill="#22D3EE" font-family="Arial, Helvetica, sans-serif" font-size="76" font-weight="700">VM</text>
-  <text x="256" y="346" text-anchor="middle" fill="#F4F7FA" font-family="Arial, Helvetica, sans-serif" font-size="44" font-weight="700">BlackOut</text>
-  <text x="256" y="400" text-anchor="middle" fill="#A3E635" font-family="Arial, Helvetica, sans-serif" font-size="44" font-weight="700">Secure</text>
-  <path d="M48 456H464" stroke="#506A87"/>
+  <title id="title">AnyVM on balena community preview</title>
+  <desc id="description">An original preview icon depicting a virtual layer above an edge computer.</desc>
+  <defs>
+    <linearGradient id="top" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#416c80"/>
+      <stop offset="1" stop-color="#183645"/>
+    </linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#294d5f"/>
+      <stop offset="1" stop-color="#102936"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="56" fill="#0a1922"/>
+  <rect x="17" y="17" width="478" height="478" rx="43" fill="none" stroke="#1e4055" stroke-width="2"/>
+  <g stroke-linejoin="round">
+    <path d="M256 68 368 123 256 178 144 123Z" fill="url(#top)" stroke="#d7eef2" stroke-width="4"/>
+    <path d="M144 123 256 178 256 215 144 160Z" fill="#294e60" stroke="#8fdde1" stroke-width="3"/>
+    <path d="M368 123 256 178 256 215 368 160Z" fill="#193b4a" stroke="#8fdde1" stroke-width="3"/>
+    <path d="M201 122 256 96 311 122 256 149Z" fill="none" stroke="#accbd4" stroke-width="3"/>
+    <path d="M155 190v31m202-31v31" fill="none" stroke="#70d4d7" stroke-width="3" stroke-dasharray="4 7"/>
+    <path d="M256 210 371 265 256 320 141 265Z" fill="#274b5d" stroke="#82a8b7" stroke-width="3"/>
+    <path d="M141 265 256 320 256 355 141 300Z" fill="url(#front)" stroke="#527c8e" stroke-width="3"/>
+    <path d="M371 265 256 320 256 355 371 300Z" fill="#142e3c" stroke="#527c8e" stroke-width="3"/>
+    <path d="M183 274 183 287m18-4v13m18-5v13" stroke="#7ea2ae" stroke-width="4" stroke-linecap="round"/>
+    <path d="m292 324 46-22" stroke="#6bced0" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <text x="256" y="411" fill="#e9f1f5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="54" font-weight="700" letter-spacing="-1">AnyVM</text>
+  <text x="256" y="446" fill="#b9cdd5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="25">on balena</text>
+  <text x="256" y="477" fill="#86a3b4" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="12" font-weight="700" letter-spacing="2">COMMUNITY PREVIEW</text>
 </svg>

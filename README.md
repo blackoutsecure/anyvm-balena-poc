@@ -1,6 +1,8 @@
+![AnyVM on balena: community preview](https://raw.githubusercontent.com/blackoutsecure/anyvm-balena-poc/main/assets/marketplace-banner.png)
+
 # AnyVM on balena — Community Preview
 
-An independent BlackOut Secure proof of concept for running an operator-supplied
+An independent proof of concept for running an operator-supplied
 virtual machine with AnyVM and KVM on balenaOS. This is a proposal, not an
 official balena or AnyVM product, supported marketplace listing, universal OS
 installer, or production-ready appliance.
@@ -10,6 +12,18 @@ installer, or production-ready appliance.
 The button uses the repository's current source and creates a balena
 application; it does not install or include a guest. Review the instructions
 below before deploying. The service remains disabled until configured.
+
+## Marketplace assets
+
+The project icon is an original community-preview design, not an official
+AnyVM or balena logo. The manifest references the 512 × 512 PNG; the optional
+banner is for the README or sharing and is not a balenaHub manifest asset.
+
+* Icon: [PNG](logo.png) · [editable SVG](logo.svg)
+* Banner: [PNG](assets/marketplace-banner.png) · [SVG source](assets/marketplace-banner.svg)
+
+To edit the banner locally, keep its [background artwork](assets/marketplace-art.jpg)
+in the same directory as the SVG.
 
 ## What works today
 
