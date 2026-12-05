@@ -2,9 +2,11 @@
 name: AnyVM on balena - Community Preview
 type: sw.application
 version: 0.1.0
-description: Experimental AnyVM/QEMU application for a reviewed, pre-provisioned x86-64
-  qcow2 guest on generic-amd64 balenaOS. Disabled until explicitly configured; not
-  a production-supported or universal OS catalog.
+description: >-
+  Community-contributed by BlackOut Secure (https://blackoutsecure.app) for review
+  by AnyVM (https://anyvm.org/) and @neilpang. Experimental and disabled by
+  default; requires a reviewed x86-64 qcow2 and generic-amd64 with KVM. Not an
+  official product.
 joinable: false
 data:
   defaultDeviceType: generic-amd64

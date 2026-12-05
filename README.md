@@ -2,10 +2,16 @@
 
 # AnyVM on balena — Community Preview
 
+**Community-contributed** by [BlackOut Secure](https://blackoutsecure.app)
+for review by [AnyVM](https://anyvm.org/) and
+[@neilpang](https://github.com/neilpang) (Xi'an, Shaanxi).
+[Support upstream](https://github.com/vmactions/donate).
+
 An independent proof of concept for running an operator-supplied
 virtual machine with AnyVM and KVM on balenaOS. This is a proposal, not an
 official balena or AnyVM product, supported marketplace listing, universal OS
-installer, or production-ready appliance.
+installer, or production-ready appliance. A completed review or endorsement is
+not implied.
 
 [![Deploy with balena](https://www.balena.io/deploy.svg)](https://dashboard.balena-cloud.com/deploy?repoUrl=https%3A%2F%2Fgithub.com%2Fblackoutsecure%2Fanyvm-balena-poc)
 
