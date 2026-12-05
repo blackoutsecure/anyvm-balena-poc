@@ -80,7 +80,8 @@ service, security updates, or device compatibility.
 The table covers every selector in the pinned
 [AnyVM v0.7.8 catalog](https://github.com/anyvm-org/anyvm/blob/v0.7.8/README.md).
 **Mapped** means the adapter accepts a native-architecture custom image and
-the upstream QEMU command construction passed an isolated interception test;
+the upstream QEMU command construction passed an isolated interception test
+with a simulated ordinary host;
 it does **not** mean that OS booted, is functional or is vendor-supported on
 balena. Only the single FreeBSD/amd64 combination described above was actually
 booted. All other combinations, including every ARM64 combination, require
@@ -114,7 +115,7 @@ release; verify the particular image independently.
 | `hurd` | `GNU Hurd` | x86_64 | Its upstream i386 image is not mapped |
 | `plan9` | `Plan 9` | x86_64 | Upstream telnet integration is not exposed |
 | `reactos` | — | Not mapped | Upstream image is i386; this adapter only selects native x86_64 or aarch64 |
-| `libernt` | `LiberNT` | x86_64, aarch64 | Upstream guest-agent transport is not exposed; KVM is required even where upstream would fall back to TCG |
+| `libernt` | `LiberNT` | x86_64, aarch64 | Upstream guest-agent transport is not exposed; nested AMD Hyper-V hosts where upstream selects TCG are rejected |
 | `riscos` | — | Not mapped | Upstream guest is armv7 on a fixed emulated board; this adapter uses native aarch64 `virt`, not that machine |
 | `redox` | `Redox` | x86_64 | Upstream guest-agent transport is not exposed |
 
@@ -249,8 +250,10 @@ docker run --rm -i --network none --entrypoint python3 \
 
 For the same no-boot contract check on ARM64, build the alternate profile's
 `BASE_IMAGE` for `linux/arm64` and run the fixture in that image on an ARM64
-host or an appropriately configured emulator. These checks intercept QEMU:
-they do not exercise KVM or prove a guest can boot.
+host or an appropriately configured emulator. These checks simulate host
+characteristics and intercept QEMU: they do not exercise KVM or prove a guest
+can boot. The x86 check also simulates the LiberNT nested AMD Hyper-V fallback
+and verifies that the adapter rejects TCG.
 
 The bundled runtime uses AnyVM v0.7.8 and an architecture-specific pinned
 upstream container. Review all licenses and generate an SBOM before
