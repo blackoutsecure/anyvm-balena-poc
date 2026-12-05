@@ -36,7 +36,7 @@ def create_server(address, guest_os, architecture):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--guest-os", required=True, help="exact readiness name from the adapter catalog")
-    parser.add_argument("--architecture", required=True, choices=("amd64", "arm64"))
+    parser.add_argument("--architecture", required=True, choices=("amd64", "arm64", "riscv64", "powerpc64", "ppc64le"))
     parser.add_argument("--bind", default="127.0.0.1", help="guest listen address (default: loopback)")
     parser.add_argument("--port", type=int, default=8080)
     args = parser.parse_args()

@@ -21,7 +21,10 @@ the actual boot evidence.
    the adapter does not expose SSH or inject files.
 2. Choose the exact readiness name from `python3 scripts/anyvm-profile.py
    --list` on the operator's machine. Pick `amd64` for an `x86_64` guest or
-   `arm64` for `aarch64`. For example, in a FreeBSD/amd64 guest:
+   `arm64` for `aarch64`. For explicit AMD64-host TCG profiles, use `riscv64`,
+   `powerpc64` or `ppc64le` as appropriate. This identifies the guest, not the
+   balena host; a cross-architecture example still needs a compatible guest
+   Python runtime. For example, in a FreeBSD/amd64 guest:
 
    ```sh
    python3 server.py --guest-os FreeBSD --architecture amd64 --bind 0.0.0.0

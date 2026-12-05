@@ -22,14 +22,16 @@ def main():
     parser.add_argument("--url", help="HTTPS URL serving these exact bytes")
     parser.add_argument("--os", choices=runtime.GUESTS)
     parser.add_argument("--release")
-    parser.add_argument("--arch", choices=tuple(runtime.ARCHITECTURES), default="x86_64")
-    parser.add_argument("--gic", choices=("host", "2", "3"), default="host")
+    parser.add_argument("--arch", choices=tuple(runtime.QEMU_BINARIES), default="x86_64")
+    parser.add_argument("--acceleration", choices=("kvm", "tcg"), default="kvm")
+    parser.add_argument("--gic", choices=("host", "2", "3"))
     args = parser.parse_args()
     if args.list:
-        if args.image or args.url or args.os or args.release or args.arch != "x86_64" or args.gic != "host":
+        if args.image or args.url or args.os or args.release or args.arch != "x86_64" or args.gic is not None:
             parser.error("--list cannot be combined with image or profile options")
+        catalog = runtime.GUEST_ARCHITECTURES if args.acceleration == "kvm" else runtime.EMULATED_GUEST_ARCHITECTURES
         for guest in runtime.GUESTS:
-            print(f"{guest}\t{runtime.GUEST_NAMES[guest]}\t{', '.join(runtime.GUEST_ARCHITECTURES[guest])}")
+            print(f"{guest}\t{runtime.GUEST_NAMES[guest]}\t{', '.join(catalog[guest])}")
         return 0
     if not all((args.image, args.url, args.os, args.release)):
         parser.error("image, --url, --os, and --release are required unless --list is used")
@@ -53,13 +55,14 @@ def main():
             "ANYVM_OS": args.os,
             "ANYVM_RELEASE": args.release,
             "ANYVM_GUEST_ARCH": args.arch,
+            "ANYVM_ACCELERATION": args.acceleration,
             "ANYVM_BASE_URL": args.url,
             "ANYVM_BASE_SIZE": str(args.image.stat().st_size),
             "ANYVM_BASE_SHA512": digest.hexdigest(),
         }
         if args.arch == "aarch64":
-            variables["ANYVM_ARM_GIC"] = args.gic
-        elif args.gic != "host":
+            variables["ANYVM_ARM_GIC"] = args.gic or ("3" if args.acceleration == "tcg" else "host")
+        elif args.gic is not None:
             raise ValueError("--gic is only applicable to aarch64")
         runtime.config(variables)
         for key, value in variables.items():

@@ -1,12 +1,13 @@
 ---
 name: AnyVM on balena - Community Preview
 type: sw.application
-version: 0.1.0
+version: 0.1.1
 description: >-
   Community-contributed by BlackOut Secure (https://blackoutsecure.app) for review
   by AnyVM (https://anyvm.org/) and @neilpang. Experimental and disabled by
-  default; requires a reviewed native-architecture qcow2 and KVM. ARM64 is
-  unvalidated on hardware. Not an official product.
+  default; requires a reviewed qcow2. Native KVM by default, with bounded
+  opt-in AMD64-host TCG guest-architecture overrides. ARM64 and emulated
+  guests are unvalidated on hardware. Not an official product.
 joinable: false
 data:
   defaultDeviceType: generic-amd64
@@ -17,6 +18,7 @@ data:
   - ANYVM_ENABLE_EXPERIMENTAL: '0'
   - ANYVM_OS: freebsd
   - ANYVM_RELEASE: '15.1'
+  - ANYVM_ACCELERATION: kvm
   - ANYVM_BASE_URL: ''
   - ANYVM_BASE_SHA512: ''
   - ANYVM_BASE_SIZE: ''

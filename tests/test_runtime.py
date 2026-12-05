@@ -42,6 +42,52 @@ def upstream_arguments():
 
 
 class RuntimeContract(unittest.TestCase):
+    def test_emulation_is_explicit_and_keeps_resource_limits(self):
+        with self.assertRaises(ValueError):
+            runtime.config(settings(ANYVM_GUEST_ARCH="riscv64"))
+        cfg = runtime.config(settings(ANYVM_GUEST_ARCH="riscv64", ANYVM_ACCELERATION="tcg"))
+        self.assertEqual((cfg["acceleration"], cfg["cpus"], cfg["readiness_timeout"]), ("tcg", 1, 3600))
+        for overrides in (
+            {"ANYVM_ACCELERATION": "auto"},
+            {"ANYVM_GUEST_ARCH": "sparc64", "ANYVM_ACCELERATION": "tcg"},
+            {"ANYVM_GUEST_ARCH": "aarch64", "ANYVM_ACCELERATION": "tcg", "ANYVM_ARM_GIC": "host"},
+            {"ANYVM_ACCELERATION": "tcg", "ANYVM_CPUS": "3"},
+            {"ANYVM_ACCELERATION": "tcg", "ANYVM_MEMORY_MB": "2049"},
+            {"ANYVM_OS": "debian", "ANYVM_GUEST_ARCH": "riscv64", "ANYVM_ACCELERATION": "tcg", "ANYVM_RELEASE": "12"},
+        ):
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                runtime.config(settings(**overrides))
+        with patch.object(runtime.platform, "system", return_value="Linux"):
+            with patch.object(runtime.platform, "machine", return_value="aarch64"):
+                with self.assertRaisesRegex(PermissionError, "Linux x86_64"):
+                    runtime.require_host(cfg)
+            with patch.object(runtime.platform, "machine", return_value="x86_64"):
+                with patch.object(runtime, "require_kvm", side_effect=AssertionError("TCG must not require KVM")):
+                    with patch.object(Path, "is_file", return_value=True):
+                        runtime.require_host(cfg)
+
+    def test_tcg_contract_never_silently_falls_back(self):
+        args = upstream_arguments()
+        args[args.index("-machine") + 1] = "pc,accel=tcg,hpet=off"
+        args[args.index("-cpu") + 1] = "max"
+        with self.assertRaisesRegex(ValueError, "native KVM"):
+            runtime.normalize_qemu(args, {})
+        normalized = runtime.normalize_qemu(args, {"ANYVM_ACCELERATION": "tcg"})
+        self.assertIn("pc,accel=tcg,hpet=off", normalized)
+        self.assertEqual(normalized[normalized.index("-monitor") + 1], "none")
+        with self.assertRaisesRegex(ValueError, "explicit TCG"):
+            runtime.normalize_qemu(upstream_arguments(), {"ANYVM_ACCELERATION": "tcg"})
+
+    def test_changing_acceleration_preserves_existing_volume(self):
+        cfg = runtime.config(settings())
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            (data / "profile.json").write_text(json.dumps({key: cfg[key] for key in ("os", "release", "sha512", "size")}))
+            (data / "disk.qcow2").write_bytes(b"sentinel")
+            with self.assertRaisesRegex(ValueError, "profile changed"):
+                runtime.prepare(runtime.config(settings(ANYVM_ACCELERATION="tcg")), data)
+            self.assertEqual((data / "disk.qcow2").read_bytes(), b"sentinel")
+
     def test_guest_architecture_defaults_to_native_and_rejects_unknown(self):
         env = settings()
         del env["ANYVM_GUEST_ARCH"]

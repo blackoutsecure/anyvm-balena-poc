@@ -8,7 +8,8 @@ for review by [AnyVM](https://anyvm.org/) and
 [Support upstream](https://github.com/vmactions/donate).
 
 An independent proof of concept for running an operator-supplied
-virtual machine with AnyVM and KVM on balenaOS. This is a proposal, not an
+virtual machine with AnyVM on balenaOS: native KVM by default, with bounded
+experimental TCG guest-architecture overrides on AMD64. This is a proposal, not an
 official balena or AnyVM product, supported marketplace listing, universal OS
 installer, or production-ready appliance. A completed review or endorsement is
 not implied.
@@ -37,9 +38,11 @@ in the same directory as the SVG.
 
 One pre-provisioned FreeBSD/amd64 guest booted and persisted through three
 service restarts on one disposable generic-amd64 balena device. The runtime
-requires native KVM, a verified guest image and guest-provided readiness. ARM64
+defaults to native KVM and requires a verified guest image and guest-provided readiness. ARM64
 builds, but has not booted a guest on hardware; other guest selectors are not
-validated. Hardware and software compatibility must be established per target.
+validated. Emulation has command-construction and paused-emulator evidence,
+not guest boot or lifecycle acceptance. Hardware and software compatibility
+must be established per target.
 
 This App is disabled by default. It uses AnyVM's custom qcow2/console path,
 not the upstream shared-key guest-image workflow. It requires no privileged
@@ -60,7 +63,9 @@ storage and deployment wiring.
 1. Use a disposable generic-amd64 device with working `/dev/kvm`, sufficient
    storage and memory, and Supervisor 14.10.11 or newer. Generic-aarch64 is
    also selectable but has not been validated on hardware. Host and guest
-   architectures must match. The profile does not fall back to TCG.
+   architectures must match in the default KVM mode. The profile never silently
+   falls back to TCG; see [explicit emulation](#explicit-experimental-emulation)
+   for the separately enabled AMD64 option.
 2. Obtain and independently approve a standalone, pre-provisioned qcow2 image.
    No guest image or credentials are bundled. Confirm its license, provenance,
    updates, unique credentials, ACPI shutdown, serial console, supported virtual
@@ -73,7 +78,8 @@ storage and deployment wiring.
    ```
 
    For another selector, use the exact `guest_os` name in the catalog below;
-   `architecture` must be `amd64` or `arm64` to match the selected guest.
+   `architecture` must match the selected guest: `amd64`, `arm64`, `riscv64`,
+   `powerpc64` or `ppc64le`.
    This is a contract for a service **you add to the image**, not an AnyVM
    built-in. Readiness is guest-reported, not authenticated workload health.
    A guest without this contract will not become ready.
@@ -142,21 +148,22 @@ release; verify the particular image independently.
 | `blissos` | `BlissOS` | x86_64 | No graphical console |
 | `hurd` | `GNU Hurd` | x86_64 | Its upstream i386 image is not mapped |
 | `plan9` | `Plan 9` | x86_64 | Upstream telnet integration is not exposed |
-| `reactos` | — | Not mapped | Upstream image is i386; this adapter only selects native x86_64 or aarch64 |
-| `libernt` | `LiberNT` | x86_64, aarch64 | Upstream guest-agent transport is not exposed; nested AMD Hyper-V hosts where upstream selects TCG are rejected |
+| `reactos` | — | Not mapped | Upstream image is i386; no reviewed i386 adapter profile |
+| `libernt` | `LiberNT` | x86_64, aarch64 | Upstream guest-agent transport is not exposed; an automatic nested AMD Hyper-V TCG fallback is rejected unless TCG was explicitly selected |
 | `riscos` | — | Not mapped | Upstream guest is armv7 on a fixed emulated board; this adapter uses native aarch64 `virt`, not that machine |
 | `redox` | `Redox` | x86_64 | Upstream guest-agent transport is not exposed |
 
-This adapter deliberately does not map i386, armv7, riscv64, s390x,
-powerpc64/ppc64le, sparc64 or loongarch64, nor cross-architecture emulation:
-the enforced launcher and device profiles are native x86_64/aarch64 KVM only.
+The table above is the **native KVM** catalog. Additional guest architectures
+are selectable only in [explicit experimental emulation](#explicit-experimental-emulation).
+The adapter still deliberately does not map i386, armv7, s390x, sparc64 or
+loongarch64.
 Upstream guest-architecture availability is not a guarantee of matching
 balena hardware, firmware or an acceptable image. The special transport notes
 are limitations, not evidence that the required HTTP readiness service exists
 for those guests.
 
-For clarity, the upstream v0.7.8 matrix additionally lists these combinations,
-none of which this App maps: FreeBSD on riscv64 and powerpc64; OpenBSD and
+For clarity, the upstream v0.7.8 matrix additionally lists these combinations:
+FreeBSD on riscv64 and powerpc64; OpenBSD and
 NetBSD on riscv64 and sparc64; Ubuntu on riscv64, powerpc64 and s390x;
 Debian on riscv64 (13 only) and ppc64le; Rocky Linux and AlmaLinux on ppc64le
 (10 only) and s390x; openEuler on riscv64 and loongarch64; Alpine on riscv64
@@ -198,20 +205,22 @@ balena push YOUR_ORG/YOUR_FLEET --draft --source .
 In balenaCloud, add the helper's variables to the `anyvm` service for the
 disposable device. Keep `ANYVM_ENABLE_EXPERIMENTAL=0` until the image and device
 are reviewed; then set it to `1` and deploy the draft to that device. The
-service fails closed without configuration or native KVM. Variables can
+service fails closed without configuration or its explicitly selected host/guest
+contract. Variables can
 restart a service; use a maintenance window and preserve guest state.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `ANYVM_ENABLE_EXPERIMENTAL` | `0` | Set `1` to enable this experimental service |
 | `ANYVM_OS`, `ANYVM_RELEASE` | `freebsd`, `15.1` in the manifest | Select an explicit guest and release; a selector is not an installer |
-| `ANYVM_GUEST_ARCH` | native container architecture | Optional explicit `x86_64` or `aarch64`; must match the host. ARM64 is experimental |
+| `ANYVM_GUEST_ARCH` | native container architecture | Optional reviewed guest architecture; must match the host in KVM mode. See the explicit TCG matrix below |
+| `ANYVM_ACCELERATION` | `kvm` | `kvm` requires native acceleration; `tcg` explicitly enables bounded AMD64-host emulation. No automatic fallback |
 | `ANYVM_BASE_URL`, `ANYVM_BASE_SHA512`, `ANYVM_BASE_SIZE` | empty | Reviewed HTTPS image URL, lowercase SHA-512 and exact byte size |
-| `ANYVM_MEMORY_MB`, `ANYVM_CPUS` | `1024`, `2` | Guest allocation; separate from container limits |
-| `ANYVM_READINESS_PORT`, `ANYVM_READINESS_TIMEOUT` | `8080`, `1200` | Guest readiness port and startup deadline in seconds |
+| `ANYVM_MEMORY_MB`, `ANYVM_CPUS` | `1024`, `2` | Guest allocation; separate from container limits. TCG runtime defaults to one vCPU and caps allocations at two vCPUs / 2048 MiB |
+| `ANYVM_READINESS_PORT`, `ANYVM_READINESS_TIMEOUT` | `8080`, `1200` | Guest readiness port and startup deadline in seconds. TCG runtime defaults to 3600 seconds unless explicitly set |
 | `ANYVM_FORWARD_PORTS`, `ANYVM_FORWARD_BIND` | empty, `127.0.0.1` | Optional TCP `host:guest` pairs; SSH/telnet forwarding is refused. Binding `0.0.0.0` exposes the application to attached services, which must authenticate it |
 | `ANYVM_STOP_TIMEOUT` | `300` | Maximum ACPI shutdown wait in seconds |
-| `ANYVM_ARM_GIC` | `host` | ARM64 only: `host`, `2` or `3`; compatibility must be tested |
+| `ANYVM_ARM_GIC` | `host` for KVM, `3` for TCG | ARM64 only: `host`, `2` or `3`; TCG rejects `host`. Compatibility must be tested |
 
 Compose's 2 GiB and two-CPU-equivalent service caps are starter limits, not
 hardware sizing. Reserve headroom for balenaOS and measure the actual workload.
@@ -269,18 +278,18 @@ non-native guests with QEMU's TCG software emulation where its host matrix and
 required QEMU/firmware permit it; its
 [documentation](https://anyvm.org/docs/#release) estimates roughly 10–50 times
 slower than hardware acceleration. That is an upstream estimate, not a
-measurement on balena devices. For this preview, the adapter intentionally
-requires native KVM and rejects TCG: cross-architecture emulation is an
-unimplemented adapter option, **not** an AnyVM limitation. Adding it safely
-would require separate profiles, QEMU/firmware, resource and timeout limits,
-and per-guest/device validation.
+measurement on balena devices. Prefer native KVM for deployed workloads.
+TCG is an explicit lab/testing option, not an automatic substitute for missing
+KVM or a way to change the architecture of the balenaOS/container image.
 
 The same Deploy with balena button offers `generic-amd64` by default and
 `generic-aarch64` as an experimental choice. Select a matching device type;
 the shared Compose file and balena Dockerfile template choose the pinned
 AnyVM container for its architecture. When `ANYVM_GUEST_ARCH` is unset, the
-adapter selects its native container architecture; the profile helper can set
-it explicitly. An explicit mismatch fails the native KVM check. Use a reviewed
+adapter selects its native container architecture, built for the selected
+balena fleet; it does not trust a guest-architecture variable supplied by the
+image. The profile helper can set the guest explicitly. An explicit mismatch
+fails the default native KVM check. Use a reviewed
 qcow2 for that architecture and a separate data volume per guest/profile.
 Each balenaCloud App or fleet has one default architecture; the deploy button
 builds the repository for the chosen fleet rather than converting an existing
@@ -292,8 +301,79 @@ guest, compatible KVM/vGIC, suitable firmware, and sufficient resources. A
 board-specific image is not necessarily a QEMU `virt` guest. Generic device
 selection does not guarantee `/dev/kvm` or hardware compatibility; do not
 assume any Raspberry Pi, Jetson, or other device is supported without an
-actual boot and lifecycle test. The 32-bit and cross-architecture paths are
-not implemented.
+actual boot and lifecycle test. ARM64-host TCG and 32-bit host paths are not mapped.
+
+## Explicit experimental emulation
+
+For guest architectures balena does not provide as native hosts, I recommend
+an **AMD64 balena device with an explicitly selected TCG guest**, only for
+disposable compatibility tests, legacy-software experiments and cross-platform
+development. Prefer a native guest for latency-sensitive services, databases
+or sustained edge workloads. Linux ARM64 hosts remain native-only: the pinned
+AnyVM host matrix does not establish the same cross-architecture coverage there.
+
+On a Linux AMD64 host, `ANYVM_ACCELERATION=tcg` permits:
+
+| `ANYVM_GUEST_ARCH` | Selectable `ANYVM_OS` / release constraints | Readiness `architecture` |
+| --- | --- | --- |
+| `x86_64` | The native x86_64 catalog above, now deliberately software-emulated | `amd64` |
+| `aarch64` | The native ARM64 catalog above, emulated on AMD64 | `arm64` |
+| `riscv64` | FreeBSD, OpenBSD, NetBSD, openEuler; Debian **13**; Alpine **3.24** | `riscv64` |
+| `powerpc64` | FreeBSD (big-endian) | `powerpc64` |
+| `ppc64le` | Debian; Rocky Linux **10**; AlmaLinux **10** | `ppc64le` |
+
+These are bounded adapter profiles, **not boot-verified guest support**.
+The pinned launcher is checked for every mapped pair while network access is
+disabled; private management and forwarding restrictions stay enforced.
+Each of the five allowed guest-architecture emulators also started paused and
+answered private QMP checks; no guest instructions or boot were exercised.
+The adapter does not add arbitrary `--arch`, raw QEMU/AnyVM argument,
+firmware URL or executable passthrough. s390x, sparc64, loongarch64, Ubuntu
+riscv64/POWER, i386 and armv7 remain blocked: upstream's newer/patched QEMU,
+firmware, release-specific or special transport requirements have not been
+integrated with this adapter's pinned executable interception. Emulation also
+does not add support for `armv7hf`, `rpi`, `i386` or `i386-nlp` **balena hosts**.
+
+For example, first review a FreeBSD/riscv64 qcow2 and use a **new isolated
+volume**, then generate its variables:
+
+```sh
+python3 scripts/anyvm-profile.py /path/to/approved-riscv64.qcow2 \
+  --url https://images.example.org/approved-riscv64.qcow2 \
+  --os freebsd --release 15.1 --arch riscv64 --acceleration tcg
+```
+
+Set `ANYVM_CPUS=1` and `ANYVM_READINESS_TIMEOUT=3600` explicitly: the deploy
+manifest already supplies `2` and `1200`, which otherwise override TCG's
+runtime defaults. `python3 scripts/anyvm-profile.py --list --acceleration tcg`
+lists the emulated catalog. Supply an image, drivers, serial console, readiness
+service and working guest shutdown for that exact architecture/release; the
+override does not translate an existing qcow2 or inject software into it.
+
+Changing architecture, acceleration mode or ARM GIC changes persistent profile
+identity. The adapter refuses to reuse the old profile and preserves its disk.
+Stop first, back up the entire old volume, and select a separate reviewed volume;
+do not delete `profile.json` to force reuse. Returning to native KVM requires
+returning to its original matching guest and volume.
+
+TCG is slower and CPU-intensive; the one-vCPU default and two-vCPU/2048-MiB
+caps bound the lab profile but do not guarantee usable performance. Increase
+readiness time deliberately if necessary; container health can remain unhealthy
+past its 20-minute start period until the guest is ready. The existing shutdown
+deadline remains 300 seconds. Unsupported guest powerdown or missed deadlines
+are reported as failures; forced cleanup can require disk recovery. Test
+shutdown and restore before storing valuable data. No new guest has been
+accepted through boot, HTTP readiness and lifecycle testing in TCG.
+
+The default Compose file still maps `/dev/kvm` for native operation. On an
+AMD64 host without that device, an explicitly TCG-only deployment must remove
+**only** its `/dev/kvm` device mapping before building; keep the unprivileged,
+private-network and storage protections. Merely changing a variable cannot
+make Docker start a container with a nonexistent device mapping.
+
+See [AnyVM release/architecture documentation](https://anyvm.org/docs/#release),
+the [guest guide](https://anyvm.org/docs/guests.html) and the
+[pinned host/guest matrix](https://github.com/anyvm-org/anyvm/blob/v0.7.8/README.md).
 
 ## Proposal to balena and AnyVM
 
@@ -330,7 +410,12 @@ appropriately configured emulator. Check each resulting image's architecture
 with `docker image inspect`. These checks simulate host
 characteristics and intercept QEMU: they do not exercise KVM or prove a guest
 can boot. The x86 check also simulates the LiberNT nested AMD Hyper-V fallback
-and verifies that the adapter rejects TCG.
+and verifies that the adapter rejects an unrequested TCG fallback. It also
+checks the explicit AMD64-host TCG catalog without booting guests.
+The TCG check starts each guest-architecture emulator with `-S`, verifies its
+paused state over the private QMP socket, then exits it cleanly. This checks
+the pinned executable, machine/CPU options and firmware wiring, not guest
+boot, HTTP readiness, powerdown or restore.
 
 The bundled runtime uses AnyVM v0.7.8 and an architecture-specific pinned
 upstream container. Review all licenses and generate an SBOM before

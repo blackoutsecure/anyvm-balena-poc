@@ -11,6 +11,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
+import time
 from unittest.mock import Mock, patch
 
 
@@ -20,18 +21,27 @@ adapter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(adapter)
 original_popen, original_exists, original_access = subprocess.Popen, os.path.exists, os.access
 original_open, original_listdir = builtins.open, os.listdir
-arch = "aarch64" if platform.machine() in ("aarch64", "arm64") else "x86_64"
+host_arch = "aarch64" if platform.machine() in ("aarch64", "arm64") else "x86_64"
 
 with tempfile.TemporaryDirectory(dir="/data") as directory:
     data = Path(directory)
     disk = data / "disk.qcow2"
     subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", str(disk), "1M"], check=True)
-    scenarios = [(guest, "native") for guest in adapter.GUESTS
-                 if arch in adapter.GUEST_ARCHITECTURES[guest]]
-    if arch == "x86_64":
-        scenarios.append(("libernt", "amd-hyperv"))
-    for guest, host in scenarios:
+    smoke_tested = set()
+    scenarios = [(guest, host_arch, "kvm", "native") for guest in adapter.GUESTS
+                 if host_arch in adapter.GUEST_ARCHITECTURES[guest]]
+    if host_arch == "x86_64":
+        scenarios.append(("libernt", host_arch, "kvm", "amd-hyperv"))
+        scenarios.extend(
+            (guest, arch, "tcg", "emulation")
+            for guest in adapter.GUESTS
+            for arch in adapter.EMULATED_GUEST_ARCHITECTURES[guest]
+        )
+    for guest, arch, acceleration, host in scenarios:
         captured = []
+        environment = {"ANYVM_ACCELERATION": acceleration, "ANYVM_GUEST_ARCH": arch}
+        if arch == "aarch64":
+            environment["ANYVM_ARM_GIC"] = "3" if acceleration == "tcg" else "host"
 
         def fake_open(path, *args, **kwargs):
             if str(path) == "/proc/cpuinfo":
@@ -45,7 +55,7 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
             return original_listdir(path)
 
         def capture(command, *args, **kwargs):
-            if (isinstance(command, list) and f"qemu-system-{arch}" in str(command[0])
+            if (isinstance(command, list) and adapter.QEMU_BINARIES[arch] in str(command[0])
                     and command[1:] not in (["--version"], ["-version"], ["-accel", "help"])):
                 if host == "amd-hyperv":
                     assert "accel=tcg" in command[command.index("-machine") + 1]
@@ -57,7 +67,9 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
                         raise AssertionError("TCG fallback was not rejected")
                     captured.append("rejected")
                     return Mock(pid=os.getpid(), wait=Mock(return_value=0))
-                normalized = adapter.normalize_qemu(command[1:], {}, data, arch=arch)
+                if not str(command[0]).startswith(str(ROOT / "bin") + "/"):
+                    raise AssertionError("upstream bypassed the pinned QEMU adapter")
+                normalized = adapter.normalize_qemu(command[1:], environment, data, arch=arch)
                 assert normalized[normalized.index("-netdev") + 1] == (
                     "user,id=net0,hostfwd=tcp:127.0.0.1:18080-:8080"
                 )
@@ -69,14 +81,15 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
             return original_popen(command, *args, **kwargs)
 
         command = adapter.launch_command(
-            {"os": guest, "release": "1.0", "memory": 1024, "cpus": 2, "arch": arch},
+            {"os": guest, "release": adapter.EMULATED_RELEASES.get((guest, arch), "1.0"), "memory": 1024, "cpus": 2,
+             "arch": arch, "acceleration": acceleration},
             disk,
         )
         command[command.index("--data-dir") + 1] = str(data / guest)
         output = io.StringIO()
         try:
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-                with patch.dict(os.environ, {"PATH": f"{ROOT}/bin:" + os.environ["PATH"], "HOME": str(data)}):
+                with patch.dict(os.environ, dict(environment, PATH=f"{ROOT}/bin:" + os.environ["PATH"], HOME=str(data))):
                     with patch.object(sys, "argv", command[1:]), patch("subprocess.Popen", capture):
                         with patch("builtins.open", fake_open), patch("os.listdir", fake_listdir):
                             with patch("os.path.exists", lambda path: path == "/dev/kvm" or original_exists(path)):
@@ -91,4 +104,27 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
         except Exception:
             print(output.getvalue(), file=sys.stderr)
             raise
-        print(f"PASS: {guest} {arch} {host} command construction (no guest boot)")
+        print(f"PASS: {guest} {arch} {acceleration} {host} command construction (no guest boot)")
+        if acceleration == "tcg" and arch not in smoke_tested:
+            process = subprocess.Popen(
+                ["/usr/bin/" + adapter.QEMU_BINARIES[arch]] + captured[0] + ["-S"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )
+            try:
+                deadline = time.monotonic() + 10
+                while not (data / "qmp.sock").exists() and process.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                if process.poll() is not None:
+                    raise AssertionError(process.communicate()[0].decode())
+                status = adapter.qmp("query-status", data)
+                assert status["return"]["status"] == "prelaunch", status
+                adapter.qmp("quit", data)
+                assert process.wait(timeout=5) == 0
+                smoke_tested.add(arch)
+                print(f"PASS: {arch} TCG paused-emulator/private-QMP smoke (no guest boot)")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+                process.stdout.close()
+                (data / "qmp.sock").unlink(missing_ok=True)

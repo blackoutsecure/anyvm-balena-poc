@@ -57,10 +57,32 @@ GUEST_ARCHITECTURES = {
     guest: ("x86_64", "aarch64") if guest in ARM64_GUESTS else ("x86_64",)
     for guest in GUESTS
 }
-GUEST_ARCH_NAMES = {"x86_64": "amd64", "aarch64": "arm64"}
+EMULATED_GUEST_ARCHITECTURES = dict(GUEST_ARCHITECTURES)
+for guest in ("freebsd", "openbsd", "netbsd", "debian", "openeuler", "alpine"):
+    EMULATED_GUEST_ARCHITECTURES[guest] += ("riscv64",)
+EMULATED_GUEST_ARCHITECTURES["freebsd"] += ("powerpc64",)
+for guest in ("debian", "rockylinux", "almalinux"):
+    EMULATED_GUEST_ARCHITECTURES[guest] += ("ppc64le",)
+EMULATED_RELEASES = {
+    ("debian", "riscv64"): "13",
+    ("rockylinux", "ppc64le"): "10",
+    ("almalinux", "ppc64le"): "10",
+    ("alpine", "riscv64"): "3.24",
+}
+GUEST_ARCH_NAMES = {
+    "x86_64": "amd64", "aarch64": "arm64", "riscv64": "riscv64",
+    "powerpc64": "powerpc64", "ppc64le": "ppc64le",
+}
+QEMU_BINARIES = {
+    "x86_64": "qemu-system-x86_64", "aarch64": "qemu-system-aarch64",
+    "riscv64": "qemu-system-riscv64", "powerpc64": "qemu-system-ppc64",
+    "ppc64le": "qemu-system-ppc64",
+}
 READINESS_HOST_PORT = 18080
 ARM_FIRMWARE = "/usr/share/AAVMF/AAVMF_CODE.fd"
 ARM_VARS = "/usr/share/AAVMF/AAVMF_VARS.fd"
+RISCV_FIRMWARE = "/usr/share/qemu-efi-riscv64/RISCV_VIRT_CODE.fd"
+RISCV_VARS = "/usr/share/qemu-efi-riscv64/RISCV_VIRT_VARS.fd"
 
 
 def integer(env, name, default, minimum, maximum):
@@ -110,20 +132,29 @@ def config(env):
     if arch is None:
         machine = platform.machine()
         arch = next((name for name, aliases in ARCHITECTURES.items() if machine in aliases), "")
-    gic = env.get("ANYVM_ARM_GIC", "host")
+    acceleration = env.get("ANYVM_ACCELERATION", "kvm")
+    if acceleration not in ("kvm", "tcg"):
+        raise ValueError("ANYVM_ACCELERATION must be kvm or explicitly opt-in tcg")
+    gic = env.get("ANYVM_ARM_GIC", "3" if arch == "aarch64" and acceleration == "tcg" else "host")
     parsed = urllib.parse.urlsplit(url)
     if guest not in GUESTS:
         raise ValueError("ANYVM_OS must be one of: " + ", ".join(GUESTS))
-    if arch not in ARCHITECTURES:
-        raise ValueError("ANYVM_GUEST_ARCH must be x86_64 or aarch64")
-    if arch not in GUEST_ARCHITECTURES[guest]:
+    if arch not in QEMU_BINARIES:
+        raise ValueError("ANYVM_GUEST_ARCH must be one of: " + ", ".join(QEMU_BINARIES))
+    catalog = GUEST_ARCHITECTURES if acceleration == "kvm" else EMULATED_GUEST_ARCHITECTURES
+    if arch not in catalog[guest]:
         raise ValueError(f"{guest} is not mapped for {arch}; see the guest catalog")
     if gic not in ("host", "2", "3"):
         raise ValueError("ANYVM_ARM_GIC must be host, 2 or 3")
     if arch != "aarch64" and gic != "host":
         raise ValueError("ANYVM_ARM_GIC is only applicable to aarch64")
+    if arch == "aarch64" and acceleration == "tcg" and gic == "host":
+        raise ValueError("TCG cannot use the host GIC; set ANYVM_ARM_GIC=2 or 3")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", release) or release == "latest":
         raise ValueError("ANYVM_RELEASE must identify a reviewed release, not latest")
+    release_prefix = EMULATED_RELEASES.get((guest, arch))
+    if release_prefix and release != release_prefix and not release.startswith(release_prefix + "."):
+        raise ValueError(f"{guest}/{arch} is mapped only for release {release_prefix}")
     if not re.fullmatch(r"[0-9a-f]{128}", digest):
         raise ValueError("ANYVM_BASE_SHA512 must be a reviewed lowercase SHA-512")
     if (parsed.scheme != "https" or not parsed.hostname or parsed.username
@@ -135,15 +166,16 @@ def config(env):
         "os": guest,
         "release": release,
         "arch": arch,
+        "acceleration": acceleration,
         "gic": gic,
         "sha512": digest,
         "size": integer(env, "ANYVM_BASE_SIZE", "", 1, 64 * 1024**3),
         "url": url,
-        "memory": integer(env, "ANYVM_MEMORY_MB", 1024, 256, 16384),
-        "cpus": integer(env, "ANYVM_CPUS", 2, 1, 16),
+        "memory": integer(env, "ANYVM_MEMORY_MB", 1024, 256, 2048 if acceleration == "tcg" else 16384),
+        "cpus": integer(env, "ANYVM_CPUS", 1 if acceleration == "tcg" else 2, 1, 2 if acceleration == "tcg" else 16),
         "stop_timeout": integer(env, "ANYVM_STOP_TIMEOUT", 300, 1, 300),
         "readiness_port": integer(env, "ANYVM_READINESS_PORT", 8080, 1, 65535),
-        "readiness_timeout": integer(env, "ANYVM_READINESS_TIMEOUT", 1200, 1, 86400),
+        "readiness_timeout": integer(env, "ANYVM_READINESS_TIMEOUT", 3600 if acceleration == "tcg" else 1200, 1, 86400),
     }
 
 
@@ -157,6 +189,15 @@ def require_kvm(arch="x86_64"):
         raise PermissionError(f"/dev/kvm is unavailable; check the exact device mapping and permissions: {error.strerror}") from error
     if version != 12:
         raise PermissionError("/dev/kvm did not report KVM API version 12")
+
+
+def require_host(cfg):
+    if cfg["acceleration"] == "kvm":
+        require_kvm(cfg["arch"])
+    elif platform.system() != "Linux" or platform.machine() not in ARCHITECTURES["x86_64"]:
+        raise PermissionError("experimental TCG overrides are mapped only on Linux x86_64 hosts")
+    if not Path("/usr/bin", QEMU_BINARIES[cfg["arch"]]).is_file():
+        raise PermissionError("the pinned image is missing the required guest emulator")
 
 
 class HTTPSRedirect(urllib.request.HTTPRedirectHandler):
@@ -200,6 +241,8 @@ def prepare(cfg, data=DATA):
     profile = {key: cfg[key] for key in ("os", "release", "sha512", "size")}
     if cfg.get("arch", "x86_64") == "aarch64":
         profile.update(arch="aarch64", gic=cfg["gic"])
+    if cfg.get("acceleration", "kvm") == "tcg":
+        profile.update(arch=cfg["arch"], acceleration="tcg")
     if identity.exists():
         if json.loads(identity.read_text()) != profile:
             raise ValueError("profile changed; preserve this volume and use a separate reviewed volume")
@@ -263,7 +306,10 @@ def normalize_qemu(args, env, data=DATA, arch="x86_64"):
     }
     seen = set()
     result = []
-    kvm = False
+    acceleration = None
+    expected_acceleration = env.get("ANYVM_ACCELERATION", "kvm")
+    if expected_acceleration not in ("kvm", "tcg"):
+        raise ValueError("unapproved acceleration mode")
     cpu_seen = False
     machine_seen = False
     index = 0
@@ -299,10 +345,14 @@ def normalize_qemu(args, env, data=DATA, arch="x86_64"):
                 raise ValueError("multiple QEMU machine settings are not allowed")
             machine_seen = True
             machine = args[index + 1].split(",")
-            kvm = "accel=kvm" in machine
+            accelerators = [value for value in machine if value.startswith("accel=")]
+            if len(accelerators) != 1:
+                raise ValueError("expected exactly one explicit QEMU accelerator")
+            acceleration = accelerators[0].removeprefix("accel=")
             if arch == "aarch64":
-                gic = env.get("ANYVM_ARM_GIC", "host")
-                if gic not in ("host", "2", "3") or machine.count("gic-version=3") != 1:
+                gic = env.get("ANYVM_ARM_GIC", "3" if expected_acceleration == "tcg" else "host")
+                if (gic not in ("host", "2", "3") or machine.count("gic-version=3") != 1
+                        or (expected_acceleration == "tcg" and gic == "host")):
                     raise ValueError("upstream ARM machine contract changed or invalid GIC")
                 machine[machine.index("gic-version=3")] = f"gic-version={gic}"
                 result.extend([option, ",".join(machine)])
@@ -310,8 +360,8 @@ def normalize_qemu(args, env, data=DATA, arch="x86_64"):
                 continue
         result.append(option)
         index += 1
-    if seen != set(replacements) or not kvm or not cpu_seen:
-        raise ValueError("expected native KVM, CPU, and the pinned AnyVM console contract")
+    if seen != set(replacements) or acceleration != expected_acceleration or not cpu_seen:
+        raise ValueError(f"expected {'native KVM' if expected_acceleration == 'kvm' else 'explicit TCG'}, CPU, and the pinned AnyVM console contract")
     return result + ["-qmp", f"unix:{data}/qmp.sock,server=on,wait=off"]
 
 
@@ -326,6 +376,10 @@ def launch_command(cfg, disk):
     ]
     if arch == "aarch64":
         command.extend(["--firmware", ARM_FIRMWARE, "--firmware-vars", ARM_VARS])
+    elif arch == "riscv64":
+        command.extend(["--firmware", RISCV_FIRMWARE, "--firmware-vars", RISCV_VARS])
+    if cfg.get("acceleration", "kvm") == "tcg":
+        command.append("--tcg")
     return command
 
 
@@ -443,8 +497,10 @@ def main():
     os.umask(0o077)
     try:
         executable = Path(sys.argv[0]).name
-        if executable in ("qemu-system-x86_64", "qemu-system-aarch64"):
-            arch = executable.removeprefix("qemu-system-")
+        if executable in QEMU_BINARIES.values():
+            arch = os.environ.get("ANYVM_GUEST_ARCH", executable.removeprefix("qemu-system-"))
+            if QEMU_BINARIES.get(arch) != executable:
+                raise ValueError("guest architecture does not match the intercepted QEMU binary")
             args = sys.argv[1:]
             if args in (["--version"], ["-version"], ["-accel", "help"]):
                 os.execv(f"/usr/bin/{executable}", [executable] + args)
@@ -456,9 +512,11 @@ def main():
         cfg = config(os.environ)
         signal.signal(signal.SIGTERM, lambda *_: STOP.set())
         signal.signal(signal.SIGINT, lambda *_: STOP.set())
-        require_kvm(cfg["arch"])
+        require_host(cfg)
         if cfg["arch"] == "aarch64" and not all(Path(p).is_file() for p in (ARM_FIRMWARE, ARM_VARS)):
             raise PermissionError("pinned ARM UEFI CODE/VARS firmware is missing")
+        if cfg["arch"] == "riscv64" and not all(Path(p).is_file() for p in (RISCV_FIRMWARE, RISCV_VARS)):
+            raise PermissionError("pinned RISC-V UEFI CODE/VARS firmware is missing")
         DATA.mkdir(mode=0o700, exist_ok=True)
         DATA.chmod(0o700)
         with (DATA / "owner.lock").open("a") as owner:
@@ -474,6 +532,8 @@ def main():
                 "ANYVM_FORWARD_BIND": os.environ.get("ANYVM_FORWARD_BIND", "127.0.0.1"),
                 "ANYVM_FORWARD_PORTS": os.environ.get("ANYVM_FORWARD_PORTS", ""),
                 "ANYVM_ARM_GIC": cfg["gic"],
+                "ANYVM_ACCELERATION": cfg["acceleration"],
+                "ANYVM_GUEST_ARCH": cfg["arch"],
                 "ANYVM_READINESS_PORT": str(cfg["readiness_port"]),
             }
             return supervise(

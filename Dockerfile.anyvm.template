@@ -18,6 +18,8 @@ RUN echo 'a6160c81469c5bbc97c76f2ddbc60b1b82757636cd1f637e64e3610e051d6899  /opt
     && chmod 0755 /opt/balena-anyvm/runtime.py \
     && ln -s /opt/balena-anyvm/runtime.py /opt/balena-anyvm/bin/qemu-system-x86_64 \
     && ln -s /opt/balena-anyvm/runtime.py /opt/balena-anyvm/bin/qemu-system-aarch64 \
+    && ln -s /opt/balena-anyvm/runtime.py /opt/balena-anyvm/bin/qemu-system-riscv64 \
+    && ln -s /opt/balena-anyvm/runtime.py /opt/balena-anyvm/bin/qemu-system-ppc64 \
     && dpkg-query --showformat='${Package}=${Version}\n' --show \
        > /opt/balena-anyvm/installed-packages.txt
 
