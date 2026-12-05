@@ -58,6 +58,31 @@ required-KVM and graceful-shutdown controls could replace that interception.
 The balena App would then retain only device mapping, configuration, persistent
 storage and deployment wiring.
 
+## Image-based operation: no guest OS installation
+
+The recommended path is to boot an **already installed, operator-reviewed
+qcow2**, not run an OS installer on each device. The adapter downloads and
+verifies the base image once, then starts AnyVM with `--qcow2` pointing to a
+persistent copy-on-write overlay. Guest writes go into the overlay; the verified
+base remains unchanged. The entire `anyvm-data` volume is required for backup
+and restore, and the overlay can grow as the guest writes data. The guest still
+needs its own updates and security maintenance.
+
+No separate AnyVM or QEMU installation on balenaOS is required: the service
+uses an architecture-specific pinned AnyVM container image with QEMU and a
+checksum-verified AnyVM launcher. balena still builds and deploys that container,
+and downloads the guest image on first use; this is not a zero-download or
+zero-dependency setup. The guest must already provide the required readiness
+service and configuration, or the operator must provision them beforehand.
+The optional hello-world example is never installed automatically.
+
+AnyVM's [try without installing](https://anyvm.org/docs/#cloud) option launches
+a remote Codespaces or Google Cloud Shell environment for experimentation; it
+does not run the VM on the balena device or replace the device's QEMU/container
+dependencies. Use it for upstream exploration, not as the adapter's device
+runtime. A conventional OS installer remains useful for creating a custom
+golden image, but is unnecessary on each device and is not automated here.
+
 ## Choose a target and prepare an image
 
 1. Use a disposable generic-amd64 device with working `/dev/kvm`, sufficient
