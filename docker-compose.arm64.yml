@@ -1,0 +1,38 @@
+version: "2.4"
+
+services:
+  anyvm:
+    build:
+      context: .
+      dockerfile: Dockerfile.anyvm
+      args:
+        BASE_IMAGE: ghcr.io/anyvm-org/anyvm@sha256:de20c65c3af03424462064e699fa6c6ebd12afd7d707657f2fc57c5ca384bb09
+    environment:
+      ANYVM_GUEST_ARCH: aarch64
+      ANYVM_READINESS_PORT: "8080"
+    restart: "no"
+    read_only: true
+    mem_limit: 2g
+    cpu_quota: 200000
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    stop_grace_period: 330s
+    devices:
+      - /dev/kvm:/dev/kvm
+    volumes:
+      - anyvm-data:/data
+    networks:
+      - vm
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      io.balena.features.requires.arch.sw: aarch64
+      io.balena.features.requires.sw.supervisor: ">=14.10.11"
+
+networks:
+  vm: {}
+
+volumes:
+  anyvm-data: {}

@@ -1,0 +1,17 @@
+name: Preview checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - run: python3 -m unittest discover -s tests -v
+      - run: docker compose -f docker-compose.yml config -q
+      - run: docker compose -f docker-compose.arm64.yml config -q

@@ -1,0 +1,35 @@
+version: "2.4"
+
+services:
+  anyvm:
+    build:
+      context: .
+      dockerfile: Dockerfile.anyvm
+    restart: "no"
+    read_only: true
+    mem_limit: 2g
+    cpu_quota: 200000
+    environment:
+      ANYVM_READINESS_PORT: "8080"
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    stop_grace_period: 330s
+    devices:
+      - /dev/kvm:/dev/kvm
+    volumes:
+      - anyvm-data:/data
+    networks:
+      - vm
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      io.balena.features.requires.arch.sw: amd64
+      io.balena.features.requires.sw.supervisor: ">=14.10.11"
+
+networks:
+  vm: {}
+
+volumes:
+  anyvm-data: {}

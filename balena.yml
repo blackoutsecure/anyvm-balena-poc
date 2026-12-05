@@ -1,0 +1,32 @@
+---
+name: AnyVM on balena - Community Preview
+type: sw.application
+version: 0.1.0
+description: Experimental AnyVM/QEMU application for a reviewed, pre-provisioned x86-64
+  qcow2 guest on generic-amd64 balenaOS. Disabled until explicitly configured; not
+  a production-supported or universal OS catalog.
+joinable: false
+data:
+  defaultDeviceType: generic-amd64
+  supportedDeviceTypes:
+  - generic-amd64
+  applicationEnvironmentVariables:
+  - ANYVM_ENABLE_EXPERIMENTAL: '0'
+  - ANYVM_OS: freebsd
+  - ANYVM_RELEASE: '15.1'
+  - ANYVM_BASE_URL: ''
+  - ANYVM_BASE_SHA512: ''
+  - ANYVM_BASE_SIZE: ''
+  - ANYVM_MEMORY_MB: '1024'
+  - ANYVM_CPUS: '2'
+  - ANYVM_READINESS_PORT: '8080'
+  - ANYVM_READINESS_TIMEOUT: '1200'
+assets:
+  repository:
+    type: blob.asset
+    data:
+      url: https://github.com/blackoutsecure/anyvm-balena-poc
+  logo:
+    type: blob.asset
+    data:
+      url: https://raw.githubusercontent.com/blackoutsecure/anyvm-balena-poc/main/logo.svg

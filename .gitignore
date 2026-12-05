@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.qcow2
+*.img
+*.raw
+*.iso
+*.key
+*.pem
+*.crt
+.env

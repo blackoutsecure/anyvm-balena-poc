@@ -1,0 +1,30 @@
+ARG BASE_IMAGE=ghcr.io/anyvm-org/anyvm@sha256:751610392bed43971ebf0d027609424b3c68cc0f1345f29cfad49ab082aacc7c
+FROM ${BASE_IMAGE}
+
+ADD https://github.com/anyvm-org/anyvm/releases/download/v0.7.8/anyvm.py /opt/balena-anyvm/upstream.py
+ADD https://raw.githubusercontent.com/anyvm-org/anyvm/v0.7.8/LICENSE /opt/balena-anyvm/ANYVM-LICENSE
+COPY scripts/qmp-command.py /opt/balena-anyvm/
+COPY scripts/anyvm-health.py /opt/balena-anyvm/health.py
+COPY container/anyvm.py /opt/balena-anyvm/runtime.py
+
+RUN echo 'a6160c81469c5bbc97c76f2ddbc60b1b82757636cd1f637e64e3610e051d6899  /opt/balena-anyvm/upstream.py' | sha256sum --check --status \
+    && mkdir -p /opt/balena-anyvm/bin \
+    && chmod 0755 /opt/balena-anyvm/runtime.py \
+    && ln -s /opt/balena-anyvm/runtime.py /opt/balena-anyvm/bin/qemu-system-x86_64 \
+    && ln -s /opt/balena-anyvm/runtime.py /opt/balena-anyvm/bin/qemu-system-aarch64 \
+    && dpkg-query --showformat='${Package}=${Version}\n' --show \
+       > /opt/balena-anyvm/installed-packages.txt
+
+WORKDIR /data
+ENV ANYVM_VER=0.7.8 WORKDIR=/data
+LABEL org.opencontainers.image.title="BlackOut Secure AnyVM catalog experiment" \
+      org.opencontainers.image.vendor="BlackOut Secure" \
+      org.opencontainers.image.source="https://github.com/blackoutsecure/anyvm-balena-poc" \
+      org.opencontainers.image.version="0.1.0" \
+      org.opencontainers.image.licenses="NOASSERTION" \
+      org.opencontainers.image.description="Disabled-by-default custom-image AnyVM lab; no guest OS bundled"
+
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20m --retries=3 \
+    CMD ["/usr/bin/python3", "/opt/balena-anyvm/health.py"]
+ENTRYPOINT ["/usr/bin/python3", "/opt/balena-anyvm/runtime.py"]
+CMD []
