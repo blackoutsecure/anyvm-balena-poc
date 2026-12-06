@@ -63,10 +63,11 @@ def prepare(architecture, output, source=None):
         unit = temp / "anyvm-acceptance.service"
         unit.write_text(
             "[Unit]\nDescription=Disposable AnyVM acceptance guest\n"
-            "Wants=network-online.target\nAfter=network-online.target\n"
+            "Wants=network-online.target\nRequires=systemd-logind.service\n"
+            "After=network-online.target systemd-logind.service\n"
             "[Service]\nType=simple\n"
             f"ExecStart=/usr/bin/python3 /usr/local/lib/anyvm-acceptance/guest_fixture.py --architecture {architecture}\n"
-            "TimeoutStopSec=30\n"
+            "TimeoutStopSec=30\nStandardError=journal+console\n"
             "[Install]\nWantedBy=multi-user.target\n"
         )
         manager = temp / "acceptance-system.conf"

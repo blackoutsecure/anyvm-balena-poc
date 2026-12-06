@@ -1,6 +1,9 @@
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
@@ -20,9 +23,51 @@ def load(name, path):
 
 example = load("hello_world", "examples/hello-world/server.py")
 runtime = load("example_runtime", "container/anyvm.py")
+with patch.dict(sys.modules, {"server": example}):
+    fixture = load("guest_fixture_test", "tests/guest_fixture.py")
 
 
 class HelloWorldContract(unittest.TestCase):
+    def test_guest_fixture_waits_for_all_power_button_watchers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inputs = root / "input"
+            inputs.mkdir()
+            fds = root / "proc/42/fd"
+            fds.mkdir(parents=True)
+            result = subprocess.CompletedProcess([], 0, stdout="42\n", stderr="")
+            with patch.object(fixture.subprocess, "run", return_value=result) as command:
+                self.assertFalse(fixture.power_button_watched(inputs, root / "proc"))
+                for number in (0, 1):
+                    device = inputs / f"event{number}/device"
+                    device.mkdir(parents=True)
+                    (device / "name").write_text("Power Button\n")
+                sleep_device = inputs / "event2/device"
+                sleep_device.mkdir(parents=True)
+                (sleep_device / "name").write_text("Sleep Button\n")
+                (fds / "3").symlink_to("/dev/input/event0")
+                self.assertFalse(fixture.power_button_watched(inputs, root / "proc"))
+                (fds / "4").symlink_to("/dev/input/event1")
+                self.assertTrue(fixture.power_button_watched(inputs, root / "proc"))
+                self.assertEqual(command.call_args.args[0], ["/usr/bin/loginctl", "show-seat", "seat0"])
+                result.stdout = "0\n"
+                self.assertFalse(fixture.power_button_watched(inputs, root / "proc"))
+                result.stdout = "42\n"
+
+                def close_during_barrier(arguments, **_kwargs):
+                    if arguments[0] == "/usr/bin/loginctl":
+                        (fds / "4").unlink()
+                    return result
+
+                command.side_effect = close_during_barrier
+                self.assertFalse(fixture.power_button_watched(inputs, root / "proc"))
+
+    def test_guest_fixture_fails_if_power_button_never_becomes_ready(self):
+        with patch.object(fixture, "power_button_watched", return_value=False):
+            with patch.object(fixture.time, "monotonic", side_effect=[0, 300]):
+                with self.assertRaisesRegex(TimeoutError, "power button"):
+                    fixture.wait_for_power_button()
+
     def test_emulated_guest_readiness_matches_guest_not_host(self):
         for arch in ("riscv64", "powerpc64", "ppc64le"):
             with self.subTest(arch=arch):

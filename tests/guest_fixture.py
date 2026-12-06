@@ -6,12 +6,62 @@ import json
 import os
 from pathlib import Path
 import signal
+import subprocess
 import threading
+import time
 
 from server import create_server
 
 
 STATE = Path("/var/lib/anyvm-acceptance/state.json")
+
+
+def power_button_watched(input_root=Path("/sys/class/input"), proc_root=Path("/proc")):
+    buttons = set()
+    for event in input_root.glob("event*"):
+        try:
+            if (event / "device/name").read_text().strip() == "Power Button":
+                buttons.add(f"/dev/input/{event.name}")
+        except FileNotFoundError:
+            continue
+    if not buttons:
+        return False
+    result = subprocess.run(
+        ["/usr/bin/systemctl", "show", "systemd-logind.service",
+         "--property=MainPID", "--value"],
+        capture_output=True, text=True, check=True, timeout=30,
+    )
+    pid = int(result.stdout.strip())
+    if pid <= 0:
+        return False
+    def watching():
+        watched = set()
+        try:
+            for descriptor in (proc_root / str(pid) / "fd").iterdir():
+                try:
+                    watched.add(os.readlink(descriptor))
+                except FileNotFoundError:
+                    continue
+        except FileNotFoundError:
+            return False
+        return buttons.issubset(watched)
+
+    if not watching():
+        return False
+    # A logind D-Bus reply waits for any in-progress input setup to finish.
+    subprocess.run(
+        ["/usr/bin/loginctl", "show-seat", "seat0"],
+        capture_output=True, text=True, check=True, timeout=30,
+    )
+    return watching()
+
+
+def wait_for_power_button(timeout=300):
+    deadline = time.monotonic() + timeout
+    while not power_button_watched():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("systemd-logind did not start watching the guest power button")
+        time.sleep(1)
 
 
 def save(state):
@@ -33,6 +83,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--architecture", choices=("amd64", "arm64"), required=True)
     args = parser.parse_args()
+    # logind can start before it opens the ACPI power-button input.
+    wait_for_power_button()
     previous = json.loads(STATE.read_text()) if STATE.exists() else {}
     state = {
         "boot": previous.get("boot", 0) + 1,

@@ -32,9 +32,11 @@ the actual boot evidence.
 
    Python may have a different command name on your OS. For boot-time
    readiness, configure the guest's own service manager to start this command
-   after networking, then verify it survives a guest reboot before sealing the
-   qcow2. The example does not install or persist itself. The identity is
-   operator-supplied; it is not an attestation of the guest OS or architecture.
+   after networking and only once the guest's ACPI shutdown handler is ready.
+   Starting a handler service alone may not mean it is listening. Verify a
+   clean shutdown and reboot before sealing the qcow2. The example does not
+   check the handler, install or persist itself. The identity is operator-supplied;
+   it is not an attestation of the guest OS or architecture.
 3. From inside the guest, check `http://127.0.0.1:8080/` for the expected JSON
    and `http://127.0.0.1:8080/hello` for the message. Configure and verify the
    image according to the main README before enabling the adapter.

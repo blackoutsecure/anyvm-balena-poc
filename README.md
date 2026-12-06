@@ -116,7 +116,10 @@ golden image, but is unnecessary on each device and is not automated here.
    `powerpc64` or `ppc64le`.
    This is a contract for a service **you add to the image**, not an AnyVM
    built-in. Readiness is guest-reported, not authenticated workload health.
-   A guest without this contract will not become ready.
+   Do not report ready until the guest's ACPI power-button handler can accept
+   shutdown requests; starting its service alone may not mean it is listening.
+   A stop during guest startup can still arrive too early and time out. A guest
+   without the readiness contract will not become ready.
 
    For a minimal, optional example using Python 3 rather than an OS-specific
    web server, see [examples/hello-world](examples/hello-world/README.md). It
@@ -616,7 +619,10 @@ second powerdown timed out before the restore test.
 
 The fixture is test-only: SSH is masked, the root password is locked, networking
 and ports are confined to the container, and a unique volume is used for each
-run. A temporary self-signed localhost certificate exercises the normal HTTPS
+run. It withholds readiness until Debian's login manager is watching its ACPI
+power-button inputs, avoiding shutdown requests before the handler is ready.
+Other guests must establish their own powerdown readiness. A temporary
+self-signed localhost certificate exercises the normal HTTPS
 image-verification path; its private key is not a production credential. The
 test-only guest preparation container uses `guestfish`, a Linux kernel, Python
 and QEMU utilities; none are new dependencies of the production adapter.
