@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Create a self-contained, private, disposable balena acceptance release."""
+import argparse
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import uuid
+
+from prepare_guest import digest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def create(image, architecture, acceleration, output, run_id):
+    if not re.fullmatch(r"[a-z0-9]{8,32}", run_id):
+        raise ValueError("run ID must contain 8–32 lowercase letters or digits")
+    image = image.resolve(strict=True)
+    if output.exists():
+        raise FileExistsError(f"refusing to overwrite {output}")
+    output.mkdir(parents=True)
+    for relative in (
+        "container/anyvm.py", "scripts/qmp-command.py", "scripts/anyvm-health.py",
+        "tests/fixture_bootstrap.py",
+    ):
+        target = output / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / relative, target)
+    shutil.copyfile(image, output / "guest.qcow2")
+    subprocess.run([
+        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "365",
+        "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+        "-keyout", str(output / "localhost.key"), "-out", str(output / "localhost.crt"),
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    template = (ROOT / "Dockerfile.anyvm.template").read_text()
+    template += (
+        "\nCOPY guest.qcow2 localhost.key localhost.crt /opt/anyvm-acceptance/\n"
+        "COPY tests/fixture_bootstrap.py /opt/anyvm-acceptance/bootstrap.py\n"
+        "ENV SSL_CERT_FILE=/opt/anyvm-acceptance/localhost.crt\n"
+        'ENTRYPOINT ["/usr/bin/python3", "/opt/anyvm-acceptance/bootstrap.py"]\n'
+    )
+    (output / "Dockerfile.anyvm.template").write_text(template)
+    host = "amd64" if acceleration == "tcg" else ("amd64" if architecture == "amd64" else "aarch64")
+    (output / "Dockerfile.local").write_text(template.replace("%%BALENA_ARCH%%", host))
+    guest_arch = "x86_64" if architecture == "amd64" else "aarch64"
+    volume = "anyvm-sample-" + run_id
+    device = "    devices:\n      - /dev/kvm:/dev/kvm\n" if acceleration == "kvm" else ""
+    compose = f'''version: "2.4"
+
+services:
+  anyvm-sample:
+    build:
+      context: .
+      dockerfile: Dockerfile.anyvm.template
+    restart: "no"
+    read_only: true
+    network_mode: "none"
+    mem_limit: 1536m
+    cpu_quota: 200000
+    stop_grace_period: 330s
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+{device}    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - {volume}:/data
+    environment:
+      ANYVM_ENABLE_EXPERIMENTAL: "1"
+      ANYVM_OS: "debian"
+      ANYVM_RELEASE: "13"
+      ANYVM_GUEST_ARCH: "{guest_arch}"
+      ANYVM_ACCELERATION: "{acceleration}"
+      ANYVM_BASE_URL: "https://localhost:18443/guest.qcow2"
+      ANYVM_BASE_SHA512: "{digest(image)}"
+      ANYVM_BASE_SIZE: "{image.stat().st_size}"
+      ANYVM_MEMORY_MB: "512"
+      ANYVM_CPUS: "1"
+      ANYVM_READINESS_TIMEOUT: "1800"
+      ANYVM_FORWARD_PORTS: "18081:8080,18082:8081"
+      SAMPLE_ARCHITECTURE: "{architecture}"
+      SAMPLE_RUN_ID: "{run_id}"
+
+volumes:
+  {volume}: {{}}
+'''
+    (output / "docker-compose.yml").write_text(compose)
+    (output / "docker-compose.local.yml").write_text(
+        compose.replace("  anyvm-sample:\n", "  anyvm-sample:\n    platform: linux/amd64\n", 1)
+        .replace("dockerfile: Dockerfile.anyvm.template", "dockerfile: Dockerfile.local")
+    )
+    device_type = "generic-amd64" if architecture == "amd64" else "raspberrypi3-64"
+    (output / "balena.yml").write_text(f'''name: AnyVM hello-world acceptance
+type: sw.application
+version: 0.1.2
+description: >-
+  Temporary, isolated community-preview fixture for testing the AnyVM adapter
+  and guest hello-world service. Not a production image or public App release.
+assets:
+  repository:
+    type: blob.asset
+    data:
+      url: https://github.com/blackoutsecure/anyvm-balena-poc
+  logo:
+    type: blob.asset
+    data:
+      url: https://raw.githubusercontent.com/blackoutsecure/anyvm-balena-poc/ae9cebecca29874d6b3176de628d560c77a535ab/logo.png
+data:
+  defaultDeviceType: {device_type}
+  supportedDeviceTypes:
+    - {device_type}
+''')
+    (output / "sample.json").write_text(json.dumps({
+        "run_id": run_id, "architecture": architecture, "acceleration": acceleration,
+        "volume": volume,
+    }, sort_keys=True) + "\n")
+    print(f"run_id={run_id} volume={volume} architecture={architecture} acceleration={acceleration}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image", type=Path, required=True)
+    parser.add_argument("--architecture", choices=("amd64", "arm64"), required=True)
+    parser.add_argument("--acceleration", choices=("kvm", "tcg"), required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--run-id", default=uuid.uuid4().hex)
+    args = parser.parse_args()
+    create(args.image, args.architecture, args.acceleration, args.output, args.run_id)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,41 @@
+#!/usr/bin/env ruby
+require "set"
+require "uri"
+require "yaml"
+
+root = File.expand_path("..", __dir__)
+manifest = YAML.safe_load(File.read(File.join(root, "balena.yml")))
+abort "App manifest must be a mapping" unless manifest.is_a?(Hash)
+abort "App type must be sw.application" unless manifest["type"] == "sw.application"
+%w[name description].each do |field|
+  abort "App #{field} is required" unless manifest[field].is_a?(String) && !manifest[field].strip.empty?
+end
+abort "App version must be semver" unless manifest["version"].is_a?(String) &&
+  manifest["version"].match?(/\A(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:[-+][0-9A-Za-z.-]+)?\z/)
+
+assets = manifest.fetch("assets")
+%w[repository logo].each do |name|
+  asset = assets.fetch(name)
+  url = URI.parse(asset.fetch("data").fetch("url"))
+  abort "#{name} must be an HTTPS blob asset" unless asset["type"] == "blob.asset" && url.is_a?(URI::HTTPS)
+end
+abort "App repository URL is incorrect" unless assets["repository"]["data"]["url"] ==
+  "https://github.com/blackoutsecure/anyvm-balena-poc"
+
+data = manifest.fetch("data")
+devices = data.fetch("supportedDeviceTypes")
+abort "Default device must be listed exactly once" unless devices.is_a?(Array) &&
+  devices.count(data["defaultDeviceType"]) == 1 && devices.uniq == devices
+variables = data.fetch("applicationEnvironmentVariables")
+abort "Environment defaults must be a list" unless variables.is_a?(Array)
+names = Set.new
+variables.each do |entry|
+  abort "Each environment default must be a single mapping" unless entry.is_a?(Hash) && entry.size == 1
+  name, value = entry.first
+  abort "Invalid or duplicate environment name" unless name.is_a?(String) &&
+    name.match?(/\AANYVM_[A-Z0-9_]+\z/) && names.add?(name)
+  abort "Environment values must be scalar" unless [String, Integer, Float, TrueClass, FalseClass].any? { |type| value.is_a?(type) }
+end
+disabled = variables.find { |entry| entry.key?("ANYVM_ENABLE_EXPERIMENTAL") }
+abort "The App must remain disabled by default" unless disabled && disabled.values.first.to_s == "0"
+puts "App manifest matches the documented balena.yml structure"

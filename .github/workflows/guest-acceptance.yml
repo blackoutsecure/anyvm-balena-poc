@@ -1,0 +1,57 @@
+name: Guest acceptance
+
+on:
+  push:
+    paths:
+      - container/**
+      - scripts/**
+      - tests/**
+      - examples/hello-world/**
+      - Dockerfile.anyvm.template
+      - .github/workflows/guest-acceptance.yml
+  pull_request:
+    paths:
+      - container/**
+      - scripts/**
+      - tests/**
+      - examples/hello-world/**
+      - Dockerfile.anyvm.template
+      - .github/workflows/guest-acceptance.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Build offline image preparation tools
+        run: docker build --quiet -f tests/Dockerfile.guest-tools -t anyvm-guest-tools .
+      - name: Prepare the disposable guest
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/anyvm-guest"
+          docker run --rm \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/repo,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/anyvm-guest,dst=/out" \
+            anyvm-guest-tools python3 /repo/tests/prepare_guest.py \
+              --architecture "$ARCHITECTURE" --output /out/guest.qcow2
+      - name: Boot, stop, back up and restore through the adapter
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          RUN_ID="g${GITHUB_RUN_ID}${GITHUB_RUN_ATTEMPT}${ARCHITECTURE}"
+          python3 tests/sample_context.py \
+            --image "$RUNNER_TEMP/anyvm-guest/guest.qcow2" \
+            --architecture "$ARCHITECTURE" --acceleration tcg \
+            --run-id "$RUN_ID" --output "$RUNNER_TEMP/anyvm-sample"
+          python3 tests/local_acceptance.py \
+            --context "$RUNNER_TEMP/anyvm-sample" --run-id "$RUN_ID" --timeout 1200

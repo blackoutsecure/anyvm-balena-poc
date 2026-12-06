@@ -39,4 +39,4 @@ assets:
   logo:
     type: blob.asset
     data:
-      url: https://raw.githubusercontent.com/blackoutsecure/anyvm-balena-poc/42a9c89b331ab95a2031a344c40b63494d91e787/logo.png
+      url: https://raw.githubusercontent.com/blackoutsecure/anyvm-balena-poc/ae9cebecca29874d6b3176de628d560c77a535ab/logo.png

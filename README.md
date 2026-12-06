@@ -22,13 +22,19 @@ below before deploying. The service remains disabled until configured.
 
 ## Marketplace assets
 
-The project icon is an original community-preview design, not an official
-AnyVM or balena logo. The manifest references the 512 × 512 PNG; the optional
-banner is for the README or sharing and is not a balenaHub manifest asset.
-Both displayed images use pinned repository revisions. When replacing either,
-publish the new image first, then update its URL to that revision.
+The AI-generated community-preview icon is not an official AnyVM or balena
+logo. The manifest references its 512 × 512 PNG; the optional banner is for
+the README or sharing and is not a balenaHub manifest asset. Both displayed
+images use pinned repository revisions. When replacing either, publish the
+new image first, then update its URL to that revision.
 
-* Icon: [PNG](logo.png) · [editable SVG](logo.svg)
+The root `balena.yml` follows balena's
+[App configuration](https://docs.balena.io/learn/develop/apps#creating-apps):
+`sw.application`, semantic version, repository and logo assets, device types,
+and deploy-time environment defaults. It does not change host configuration
+variables. The App remains private until its visibility is explicitly changed.
+
+* Icon: [PNG](logo.png) · [earlier vector concept](logo.svg)
 * Banner: [PNG](assets/marketplace-banner.png) · [SVG source](assets/marketplace-banner.svg)
 
 To edit the banner locally, keep its [background artwork](assets/marketplace-art.jpg)
@@ -37,11 +43,13 @@ in the same directory as the SVG.
 ## What works today
 
 One pre-provisioned FreeBSD/amd64 guest booted and persisted through three
-service restarts on one disposable generic-amd64 balena device. The runtime
-defaults to native KVM and requires a verified guest image and guest-provided readiness. ARM64
-builds, but has not booted a guest on hardware; other guest selectors are not
-validated. Emulation has command-construction and paused-emulator evidence,
-not guest boot or lifecycle acceptance. Hardware and software compatibility
+service restarts on one disposable generic-amd64 balena device. On the same
+device, a disposable Debian 13/amd64 fixture served the bundled hello-world
+example and reported a clean stop across a service restart. Both used KVM.
+The runtime requires a verified guest image and guest-provided readiness.
+ARM64 builds but has not booted a guest on hardware; other guest selectors are
+not validated. Emulation has command-construction and paused-emulator evidence,
+not yet guest boot or lifecycle acceptance. Hardware and software compatibility
 must be established per target.
 
 This App is disabled by default. It uses AnyVM's custom qcow2/console path,
@@ -165,7 +173,7 @@ release; verify the particular image independently.
 | `tribblix` | `Tribblix` | x86_64 | Experimental |
 | `haiku` | `Haiku` | x86_64 | No graphical console |
 | `ubuntu` | `Ubuntu` | x86_64, aarch64 | Experimental |
-| `debian` | `Debian` | x86_64, aarch64 | Experimental |
+| `debian` | `Debian` | x86_64, aarch64 | One Debian 13 x86_64 fixture tested |
 | `rockylinux` | `Rocky Linux` | x86_64, aarch64 | Experimental |
 | `almalinux` | `AlmaLinux` | x86_64, aarch64 | Experimental |
 | `openeuler` | `openEuler` | x86_64, aarch64 | Experimental |
@@ -428,7 +436,7 @@ not a claim that every guest boots here.
 
 | balena architecture | Docker name | AnyVM relationship | This adapter |
 | --- | --- | --- | --- |
-| `amd64` | `linux/amd64` | `x86_64`; AnyVM also has some i386 guests | Native `x86_64` mapped; one FreeBSD guest tested. i386 guests not mapped |
+| `amd64` | `linux/amd64` | `x86_64`; AnyVM also has some i386 guests | Native `x86_64` mapped; one FreeBSD guest and one Debian fixture tested. i386 guests not mapped |
 | `aarch64` | `linux/arm64` | `aarch64`; AnyVM also has a special armv7 RISC OS guest | Native `aarch64` mapped experimentally; no hardware boot test. RISC OS not mapped |
 | `armv7hf` | `linux/arm/v7` | AnyVM's armv7 RISC OS uses a special fixed emulated board; this does not establish support for 32-bit balena hosts | Not mapped: no 32-bit host image/profile or native KVM contract |
 | `rpi` | `linux/arm/v6` | No matching native ARMv6 guest in the pinned AnyVM catalog | Not mapped: no 32-bit host image/profile or native KVM contract |
@@ -565,6 +573,7 @@ fetched by a deploy button.
 
 ```sh
 python3 -m unittest discover -s tests
+ruby tests/validate_manifest.rb
 docker compose -f docker-compose.yml config
 balena build . --deviceType generic-amd64 --arch amd64 --projectName anyvm-amd64
 docker run --rm -i --network none --entrypoint python3 \
@@ -588,6 +597,64 @@ The fixture also probes every allowed explicit CPU/NIC/disk value, guest IPv6,
 TCP/UDP forward construction and diagnostics. New option combinations have
 paused-emulator/command evidence only; they are not hardware or guest-service
 acceptance.
+
+### Disposable guest acceptance
+
+The [guest acceptance workflow](.github/workflows/guest-acceptance.yml) prepares
+pinned, checksum-verified Debian 13 AMD64 and ARM64 cloud images with the
+repository's optional Python hello-world service. It exercises boot, the
+readiness and `/hello` responses, clean powerdown, restart, and a stopped-volume
+backup restored into a separate volume. Both guests use explicit TCG on the
+AMD64 runner; this does not prove KVM or physical ARM64 support.
+
+The fixture is test-only: SSH is masked, the root password is locked, networking
+and ports are confined to the container, and a unique volume is used for each
+run. A temporary self-signed localhost certificate exercises the normal HTTPS
+image-verification path; its private key is not a production credential. The
+test-only guest preparation container uses `guestfish`, a Linux kernel, Python
+and QEMU utilities; none are new dependencies of the production adapter.
+The runner also needs Docker Compose, Python 3 and OpenSSL. The fleet workflow
+downloads balena CLI 25.2.46 over HTTPS and verifies its pinned SHA-256.
+
+### Private balena fleet sample
+
+The manually dispatched
+[balena hello-world sample workflow](.github/workflows/balena-sample.yml)
+targets the two BlackOut Secure proof-of-concept fleets. Add a scoped balenaCloud
+API key with access to the chosen fleet, and to the chosen device if testing
+one, as the GitHub Actions repository secret `BALENA_API_TOKEN`. Enter the key
+directly in GitHub's secret settings, never in chat or workflow inputs.
+
+Select a fleet and keep **draft-only** to build a non-final release without
+changing any device. **test-device** additionally requires a full device UUID
+and temporarily replaces that device's workload. It checks fleet membership,
+online/update state, power warnings, available resource telemetry and
+conflicting inherited `ANYVM_`/`SAMPLE_` variables, then repeats the checks
+after the build. The device must have `/dev/kvm`, at least 2 GiB total memory,
+1.5 GiB available memory and 4 GiB free storage. The current Raspberry Pi 3
+test device reports undervoltage and less than 2 GiB RAM: build its draft if
+desired, but do not run the VM on it until the device is replaced or those
+constraints are resolved.
+
+For a device test the workflow prints a `RESTORE_PLAN`, pins only the selected
+device to the draft, checks hello-world readiness and a clean service restart,
+then restores the original release and pin/tracking policy. It never finalizes
+the release or touches existing named volumes; the sample's uniquely named
+volume remains on the device for the operator to inspect or remove deliberately.
+If it observes that the fleet target changed during an originally unpinned test,
+it restores and pins the original release instead of silently following the
+changed target. If it observes another pin change before rollback, it refuses
+to overwrite it. Do not change the device or fleet target concurrently: these
+checks cannot eliminate races with other operators.
+
+Cancellation, lost connectivity or runner termination can interrupt rollback.
+Record the printed original commit and policy before testing. If recovery is
+necessary, inspect the device and use
+`balena device pin <full-uuid> <original-commit>` for a previously pinned
+device, or `balena device track-fleet <full-uuid>` for one that previously
+tracked an unchanged fleet target; verify that its original service is healthy.
+Do not remove unrelated volumes. A sample release is for an isolated test,
+not a production guest.
 
 The bundled runtime uses AnyVM v0.7.8 and an architecture-specific pinned
 upstream container. Review all licenses and generate an SBOM before

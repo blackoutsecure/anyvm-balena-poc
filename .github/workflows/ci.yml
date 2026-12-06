@@ -13,6 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - run: python3 -m unittest discover -s tests -v
+      - run: ruby tests/validate_manifest.rb
       - run: docker compose -f docker-compose.yml config -q
       - run: |
           sed 's/%%BALENA_ARCH%%/amd64/g' Dockerfile.anyvm.template > /tmp/anyvm.Dockerfile
