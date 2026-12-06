@@ -16,8 +16,8 @@ not implied.
 
 [![Deploy with balena](https://www.balena.io/deploy.svg)](https://dashboard.balena-cloud.com/deploy?repoUrl=https%3A%2F%2Fgithub.com%2Fblackoutsecure%2Fanyvm-balena-poc)
 
-The button uses the repository's current source and creates a balena
-application; it does not install or include a guest. Review the instructions
+The button uses the repository's current source to create or deploy to a
+balena fleet; it does not install or include a guest. Review the instructions
 below before deploying. The service remains disabled until configured.
 
 ## Marketplace assets
@@ -32,7 +32,13 @@ The root `balena.yml` follows balena's
 [App configuration](https://docs.balena.io/learn/develop/apps#creating-apps):
 `sw.application`, semantic version, repository and logo assets, device types,
 and deploy-time environment defaults. It does not change host configuration
-variables. The App remains private until its visibility is explicitly changed.
+variables. Listed device types are experimental selections, not hardware
+certifications; see [host architectures and selectable devices](#host-architectures-and-selectable-devices).
+The App remains private until its visibility is explicitly changed.
+[balenaHub content follows the App's selected release](https://docs.balena.io/learn/develop/apps#release-management),
+so changing this source manifest alone does not update an existing release.
+Deploying from balenaHub instead builds the latest linked repository source
+for the chosen fleet.
 
 * Icon: [PNG](logo.png) · [earlier vector concept](logo.svg)
 * Banner: [PNG](assets/marketplace-banner.png) · [SVG source](assets/marketplace-banner.svg)
@@ -93,12 +99,13 @@ golden image, but is unnecessary on each device and is not automated here.
 
 ## Choose a target and prepare an image
 
-1. Use a disposable generic-amd64 device with working `/dev/kvm`, sufficient
-   storage and memory, and Supervisor 14.10.11 or newer. Generic-aarch64 is
-   also selectable but has not been validated on hardware. Host and guest
-   architectures must match in the default KVM mode. The profile never silently
-   falls back to TCG; see [explicit emulation](#explicit-experimental-emulation)
-   for the separately enabled AMD64 option.
+1. Use a disposable device with working `/dev/kvm`, sufficient storage and
+   memory, and Supervisor 14.10.11 or newer. One generic-amd64 device has been
+   tested; the other listed device types have not been validated on hardware.
+   Host and guest architectures must match in the default KVM mode. The profile
+   never silently falls back to TCG; see
+   [explicit emulation](#explicit-experimental-emulation) for the separately
+   enabled AMD64 option.
 2. Obtain and independently approve a standalone, pre-provisioned qcow2 image.
    No guest image or credentials are bundled. Confirm its license, provenance,
    updates, unique credentials, ACPI shutdown, serial console, supported virtual
@@ -264,16 +271,16 @@ or downloaded QEMU/firmware merely because an upstream guest supports them.
   guest patching, backup, Supervisor API access, automatic injection of balena
   variables into a guest, or automatic update/reboot lock is implemented.
   Secrets and guest configuration must be provisioned by the operator.
-* **Other devices and images:** the manifest offers generic-amd64 and the
-  unvalidated generic-aarch64 target. Other boards and device types must not be
-  assumed compatible. A supplied image must satisfy the stated image,
-  architecture, networking, readiness and shutdown contracts.
+* **Device compatibility and images:** other than one generic-amd64 device,
+  the selectable device types have not been validated on hardware. Neither
+  listed nor other boards should be assumed compatible. A supplied image must
+  satisfy the stated image, architecture, networking, readiness and shutdown
+  contracts.
 
 ## Build and deploy privately
 
-Review the source, then create a **private** generic-amd64 fleet (or an
-experimental generic-aarch64 fleet) and build this repository into it using
-the balena CLI:
+Review the source, then create a **private** fleet for a suitable selectable
+device type and build this repository into it using the balena CLI:
 
 ```sh
 balena push YOUR_ORG/YOUR_FLEET --draft --source .
@@ -462,26 +469,40 @@ measurement on balena devices. Prefer native KVM for deployed workloads.
 TCG is an explicit lab/testing option, not an automatic substitute for missing
 KVM or a way to change the architecture of the balenaOS/container image.
 
-The same Deploy with balena button offers `generic-amd64` by default and
-`generic-aarch64` as an experimental choice. Select a matching device type;
-the shared Compose file and balena Dockerfile template choose the pinned
-AnyVM container for its architecture. When `ANYVM_GUEST_ARCH` is unset, the
-adapter selects its native container architecture, built for the selected
-balena fleet; it does not trust a guest-architecture variable supplied by the
-image. The profile helper can set the guest explicitly. An explicit mismatch
-fails the default native KVM check. Use a reviewed
-qcow2 for that architecture and a separate data volume per guest/profile.
-Each balenaCloud App or fleet has one default architecture; the deploy button
-builds the repository for the chosen fleet rather than converting an existing
-AMD64 App release into ARM64. The ARM64 build has passed a cloud draft build,
-but deployment and guest behavior are not yet verified.
+### Host architectures and selectable devices
+
+The manifest's `supportedDeviceTypes` names host device types, not guest
+architectures or guaranteed hardware compatibility. It lists these
+experimental candidates:
+
+| balena device type | Host architecture | Hardware status |
+| --- | --- | --- |
+| `generic-amd64` (Generic x86_64 GPT, default) | `amd64` | One device tested with KVM |
+| `genericx86-64-ext` (Generic x86_64 legacy MBR), `intel-nuc` | `amd64` | Not tested on these device types |
+| `generic-aarch64`, `raspberrypi4-64`, `jetson-tx2` | `aarch64` | No ARM64 hardware or KVM validation |
+
+The Deploy with balena dialog may also show unlisted types, including unsupported
+32-bit devices; choose only a suitable listed candidate. The shared Compose
+file and balena Dockerfile template choose the pinned AnyVM container for its
+architecture. When `ANYVM_GUEST_ARCH` is unset, the adapter selects its native
+container architecture, built for the selected balena fleet; it does not trust
+a guest-architecture variable supplied by the image. The profile helper can set
+the guest explicitly. An explicit mismatch fails the default native KVM check.
+Use a reviewed qcow2 for that architecture and a separate data volume per
+guest/profile. Each balenaCloud App or fleet has one default architecture; the
+deploy button builds the repository for the chosen fleet rather than converting
+an existing AMD64 App release into ARM64. The ARM64 build has passed a cloud
+draft build, but deployment and guest behavior are not yet verified.
 
 ARM64 remains **unvalidated on hardware**. It requires an ARM64 UEFI-bootable
 guest, compatible KVM/vGIC, suitable firmware, and sufficient resources. A
-board-specific image is not necessarily a QEMU `virt` guest. Generic device
-selection does not guarantee `/dev/kvm` or hardware compatibility; do not
-assume any Raspberry Pi, Jetson, or other device is supported without an
-actual boot and lifecycle test. ARM64-host TCG and 32-bit host paths are not mapped.
+board-specific image is not necessarily a QEMU `virt` guest. A listed device
+does not guarantee `/dev/kvm` or hardware compatibility: verify the exact
+balenaOS version, board and available memory before deployment. Stock balenaOS
+KVM support on Raspberry Pi 4 and Jetson TX2 has not been established here.
+The default Compose file maps `/dev/kvm`, so a missing device can prevent the
+service from starting even while the VM is disabled. ARM64-host TCG and 32-bit
+host paths are not mapped.
 
 ## Explicit experimental emulation
 
@@ -591,9 +612,11 @@ and run the fixture in `anyvm-arm64_anyvm:latest` on an ARM64 host or an
 appropriately configured emulator. Check each resulting image's architecture
 with `docker image inspect`. These checks simulate host
 characteristics and intercept QEMU: they do not exercise KVM or prove a guest
-can boot. The x86 check also simulates the LiberNT nested AMD Hyper-V fallback
-and verifies that the adapter rejects an unrequested TCG fallback. It also
-checks the explicit AMD64-host TCG catalog without booting guests.
+can boot. Preview CI builds and runs this contract on native AMD64 and ARM64
+GitHub runners, not on balena devices. The x86 check also simulates the
+LiberNT nested AMD Hyper-V fallback and verifies that the adapter rejects an
+unrequested TCG fallback, and checks the explicit AMD64-host TCG catalog
+without booting guests.
 The TCG check starts each guest-architecture emulator with `-S`, verifies its
 paused state over the private QMP socket, then exits it cleanly. This checks
 the pinned executable, machine/CPU options and firmware wiring, not guest

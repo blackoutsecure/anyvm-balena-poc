@@ -5,15 +5,21 @@ version: 0.1.2
 description: >-
   Community-contributed by BlackOut Secure (https://blackoutsecure.app) for review
   by AnyVM (https://anyvm.org/) and @neilpang. Experimental and disabled by
-  default; requires a reviewed qcow2. Native KVM by default, with bounded
-  opt-in AMD64-host TCG guest-architecture overrides. ARM64 and emulated
-  guests are unvalidated on hardware. Not an official product.
+  default; requires a reviewed qcow2 and sufficient resources. The default
+  native KVM profile requires usable /dev/kvm; bounded AMD64-host TCG overrides
+  are opt-in. Only one generic-amd64 device has been tested; other listed
+  devices are unvalidated experimental selections, not certified hardware
+  support. Not an official product.
 joinable: false
 data:
   defaultDeviceType: generic-amd64
   supportedDeviceTypes:
   - generic-amd64
+  - genericx86-64-ext
+  - intel-nuc
   - generic-aarch64
+  - raspberrypi4-64
+  - jetson-tx2
   applicationEnvironmentVariables:
   - ANYVM_ENABLE_EXPERIMENTAL: '0'
   - ANYVM_OS: freebsd

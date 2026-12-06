@@ -9,7 +9,17 @@ permissions:
 
 jobs:
   contracts:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            balena_arch: amd64
+            image_arch: amd64
+          - runner: ubuntu-24.04-arm
+            balena_arch: aarch64
+            image_arch: arm64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -17,9 +27,14 @@ jobs:
       - run: python3 -m unittest discover -s tests -v
       - run: ruby tests/validate_manifest.rb
       - run: docker compose -f docker-compose.yml config -q
-      - run: |
-          sed 's/%%BALENA_ARCH%%/amd64/g' Dockerfile.anyvm.template > /tmp/anyvm.Dockerfile
+      - name: Build and verify the host-architecture image
+        env:
+          BALENA_ARCH: ${{ matrix.balena_arch }}
+          IMAGE_ARCH: ${{ matrix.image_arch }}
+        run: |
+          sed "s/%%BALENA_ARCH%%/$BALENA_ARCH/g" Dockerfile.anyvm.template > /tmp/anyvm.Dockerfile
           docker build -f /tmp/anyvm.Dockerfile -t anyvm-balena:contract .
+          test "$(docker image inspect -f '{{.Architecture}}' anyvm-balena:contract)" = "$IMAGE_ARCH"
       - run: |
           docker run --rm -i --network none --entrypoint python3 \
             anyvm-balena:contract - < tests/upstream_contract.py
