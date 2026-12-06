@@ -46,11 +46,12 @@ One pre-provisioned FreeBSD/amd64 guest booted and persisted through three
 service restarts on one disposable generic-amd64 balena device. On the same
 device, a disposable Debian 13/amd64 fixture served the bundled hello-world
 example and reported a clean stop across a service restart. Both used KVM.
-The runtime requires a verified guest image and guest-provided readiness.
-ARM64 builds but has not booted a guest on hardware; other guest selectors are
-not validated. Emulation has command-construction and paused-emulator evidence,
-not yet guest boot or lifecycle acceptance. Hardware and software compatibility
-must be established per target.
+On an AMD64 runner, a Debian 13/amd64 fixture also passed boot, readiness,
+clean shutdown, restart and isolated restore under TCG. An emulated Debian
+13/arm64 guest booted and restarted, but a subsequent shutdown timed out; its
+restore was not reached. ARM64 hardware and other guest/device combinations
+remain unvalidated. The runtime requires a verified guest image and
+guest-provided readiness; compatibility must be established per target.
 
 This App is disabled by default. It uses AnyVM's custom qcow2/console path,
 not the upstream shared-key guest-image workflow. It requires no privileged
@@ -150,10 +151,11 @@ The table covers every selector in the pinned
 the upstream QEMU command construction passed an isolated interception test
 with a simulated ordinary host;
 it does **not** mean that OS booted, is functional or is vendor-supported on
-balena. Only the single FreeBSD/amd64 combination described above was actually
-booted. All other combinations, including every ARM64 combination, require
-guest and device acceptance. Even upstream-listed architectures may differ by
-release; verify the particular image independently.
+balena. Only the FreeBSD/amd64 guest and Debian 13/amd64 fixture described
+above have booted on a balena device. The separate guest workflow tests Debian
+fixtures under TCG on an AMD64 runner, not on ARM64 hardware. Other combinations
+require guest and device acceptance. Even upstream-listed architectures may
+differ by release; verify the particular image independently.
 
 | `ANYVM_OS` | Readiness `guest_os` | Mapped native guest architectures | Notes |
 | --- | --- | --- | --- |
@@ -173,7 +175,7 @@ release; verify the particular image independently.
 | `tribblix` | `Tribblix` | x86_64 | Experimental |
 | `haiku` | `Haiku` | x86_64 | No graphical console |
 | `ubuntu` | `Ubuntu` | x86_64, aarch64 | Experimental |
-| `debian` | `Debian` | x86_64, aarch64 | One Debian 13 x86_64 fixture tested |
+| `debian` | `Debian` | x86_64, aarch64 | x86_64 device fixture tested; ARM64 TCG boot/restart passed but shutdown timed out |
 | `rockylinux` | `Rocky Linux` | x86_64, aarch64 | Experimental |
 | `almalinux` | `AlmaLinux` | x86_64, aarch64 | Experimental |
 | `openeuler` | `openEuler` | x86_64, aarch64 | Experimental |
@@ -498,11 +500,11 @@ On a Linux AMD64 host, `ANYVM_ACCELERATION=tcg` permits:
 | `powerpc64` | FreeBSD (big-endian) | `powerpc64` |
 | `ppc64le` | Debian; Rocky Linux **10**; AlmaLinux **10** | `ppc64le` |
 
-These are bounded adapter profiles, **not boot-verified guest support**.
+These are bounded adapter profiles, **not blanket guest support**.
 The pinned launcher is checked for every mapped pair while network access is
 disabled; private management and forwarding restrictions stay enforced.
 Each of the five allowed guest-architecture emulators also started paused and
-answered private QMP checks; no guest instructions or boot were exercised.
+answered private QMP checks; that separate check executes no guest instructions.
 The adapter does not add arbitrary `--arch`, raw QEMU/AnyVM argument,
 firmware URL or executable passthrough. s390x, sparc64, loongarch64, Ubuntu
 riscv64/POWER, i386 and armv7 remain blocked: upstream's newer/patched QEMU,
@@ -538,8 +540,9 @@ readiness time deliberately if necessary; container health can remain unhealthy
 past its 20-minute start period until the guest is ready. The existing shutdown
 deadline remains 300 seconds. Unsupported guest powerdown or missed deadlines
 are reported as failures; forced cleanup can require disk recovery. Test
-shutdown and restore before storing valuable data. No new guest has been
-accepted through boot, HTTP readiness and lifecycle testing in TCG.
+shutdown and restore before storing valuable data. A Debian 13/amd64 fixture
+passed that lifecycle under TCG on an AMD64 runner; other images and target
+devices still require their own acceptance.
 
 The default Compose file still maps `/dev/kvm` for native operation. On an
 AMD64 host without that device, an explicitly TCG-only deployment must remove
@@ -607,6 +610,10 @@ readiness and `/hello` responses, clean powerdown, restart, and a stopped-volume
 backup restored into a separate volume. Both guests use explicit TCG on the
 AMD64 runner; this does not prove KVM or physical ARM64 support.
 
+In [this run](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/47588113533),
+the AMD64 lifecycle passed. The ARM64 fixture booted and restarted, but its
+second powerdown timed out before the restore test.
+
 The fixture is test-only: SSH is masked, the root password is locked, networking
 and ports are confined to the container, and a unique volume is used for each
 run. A temporary self-signed localhost certificate exercises the normal HTTPS
@@ -615,6 +622,29 @@ test-only guest preparation container uses `guestfish`, a Linux kernel, Python
 and QEMU utilities; none are new dependencies of the production adapter.
 The runner also needs Docker Compose, Python 3 and OpenSSL. The fleet workflow
 downloads balena CLI 25.2.46 over HTTPS and verifies its pinned SHA-256.
+
+To reproduce the guest test on an AMD64 Linux Docker host, choose `amd64` or
+`arm64` for `ARCH` and use a temporary directory the Docker daemon can mount:
+
+```sh
+ARCH=amd64
+WORKDIR="$(mktemp -d)"
+docker build -f tests/Dockerfile.guest-tools -t anyvm-acceptance-tools:local .
+docker run --rm --mount "type=bind,src=$PWD,dst=/repo,readonly" \
+  --mount "type=bind,src=$WORKDIR,dst=/out" \
+  anyvm-acceptance-tools:local python3 /repo/tests/prepare_guest.py \
+  --architecture "$ARCH" --output /out/guest.qcow2
+python3 tests/sample_context.py --image "$WORKDIR/guest.qcow2" \
+  --architecture "$ARCH" --acceleration tcg --run-id localexample01 \
+  --output "$WORKDIR/sample"
+python3 tests/local_acceptance.py --context "$WORKDIR/sample" \
+  --run-id localexample01 --timeout 1200
+```
+
+The harness removes its own containers, image tag and test volumes; the
+temporary directory and locally built guest-tools image remain for deliberate
+cleanup. The guest image, certificate and key in that directory are for this
+test only.
 
 ### Private balena fleet sample
 
@@ -634,7 +664,8 @@ after the build. The device must have `/dev/kvm`, at least 2 GiB total memory,
 1.5 GiB available memory and 4 GiB free storage. The current Raspberry Pi 3
 test device reports undervoltage and less than 2 GiB RAM: build its draft if
 desired, but do not run the VM on it until the device is replaced or those
-constraints are resolved.
+constraints are resolved. A different fleet or device type also requires an
+explicit update to the workflow and test-runner allowlists.
 
 For a device test the workflow prints a `RESTORE_PLAN`, pins only the selected
 device to the draft, checks hello-world readiness and a clean service restart,

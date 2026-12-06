@@ -97,6 +97,16 @@ class FleetSample(unittest.TestCase):
         self.assertIsNone(local_acceptance.marker(logs, "newrun12", 2))
         self.assertEqual(local_acceptance.marker(logs, "newrun12", 1)["previous_clean"], None)
 
+    def test_local_failure_logs_include_runtime_stderr(self):
+        result = subprocess.CompletedProcess(
+            ["docker", "logs"], 0, stdout="guest output\n",
+            stderr="ERROR: guest shutdown timed out\n",
+        )
+        with patch.object(local_acceptance, "run", return_value=result):
+            logs = local_acceptance.container_logs("sample", tail=60)
+        self.assertIn("guest output", logs)
+        self.assertIn("ERROR: guest shutdown timed out", logs)
+
     def test_wrong_sample_architecture_never_contacts_balena(self):
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary)

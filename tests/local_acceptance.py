@@ -18,6 +18,14 @@ def inspect(container):
     return json.loads(run("docker", "inspect", container, capture=True).stdout)[0]
 
 
+def container_logs(container, tail=None):
+    command = ["docker", "logs"]
+    if tail is not None:
+        command.extend(["--tail", str(tail)])
+    result = run(*command, container, capture=True, check=False)
+    return result.stdout + result.stderr
+
+
 def marker(logs, run_id, boot):
     for line in logs.splitlines():
         if "SAMPLE_ACCEPTANCE " not in line:
@@ -69,7 +77,7 @@ def main():
         container = container_id(restored)
         while time.monotonic() < deadline:
             info = inspect(container)
-            logs = run("docker", "logs", container, capture=True, check=False).stdout
+            logs = container_logs(container)
             found = marker(logs, args.run_id, boot)
             if found:
                 if found["previous_clean"] != previous_clean:
@@ -81,16 +89,14 @@ def main():
             if not info["State"]["Running"]:
                 raise RuntimeError("sample exited before readiness:\n" + logs[-6000:])
             time.sleep(5)
-        logs = run("docker", "logs", "--tail", "60", container,
-                   capture=True, check=False).stdout
+        logs = container_logs(container, tail=60)
         raise TimeoutError("guest readiness deadline exceeded:\n" + logs[-6000:])
 
     def stop(container, restored=False):
         compose_run("stop", "-t", "330", "anyvm-sample", restored=restored, timeout=350)
         state = inspect(container)["State"]
         if state["Running"] or state["ExitCode"] != 0:
-            logs = run("docker", "logs", "--tail", "60", container,
-                       capture=True, check=False).stdout
+            logs = container_logs(container, tail=60)
             raise RuntimeError("guest did not stop cleanly:\n" + logs[-6000:])
         print("PASS: adapter requested powerdown and QEMU exited cleanly", flush=True)
 
