@@ -577,14 +577,40 @@ See [AnyVM release/architecture documentation](https://anyvm.org/docs/#release),
 the [guest guide](https://anyvm.org/docs/guests.html) and the
 [pinned host/guest matrix](https://github.com/anyvm-org/anyvm/blob/v0.7.8/README.md).
 
+## Existing balena virtualization work
+
+balenaHub already lists [balenaVirt](https://hub.balena.io/apps/1914813/balenaVirt),
+an established QEMU/KVM App for virtualizing balenaOS. Its listing reports
+version 0.0.5, last updated February 7, 2023, and supports Generic x86_64 GPT
+and legacy-MBR devices. The linked
+[source repository](https://github.com/balena-io-experimental/balena-virt)
+describes NUC, Linux desktop and VPS workflows, including multiple balenaOS
+guests. So this project is not the first balena VM App, nor is generic QEMU/KVM
+support itself a novel proposal.
+
+The potential distinction is AnyVM's guest catalog and image workflow:
+this adapter launches an operator-supplied, verified qcow2 for supported
+non-balena guest OSes (for example FreeBSD or Linux), while balenaVirt is
+focused on balenaOS virtual devices. The adapter currently runs one guest,
+does not inject balena credentials into it, and has hardware acceptance on
+only one generic AMD64 device. ARM64 image builds and CI are not proof of
+ARM64 KVM or board support.
+
+Position this as a complementary cross-OS backend, ideally integrated with
+or interoperable with existing balenaVirt lifecycle and update-lock
+conventions, rather than a replacement or a claim that balena lacks
+virtualization. Coordinate with balenaVirt maintainers before proposing a
+second public VM App; the useful product gap is reviewed, portable guest-OS
+support with explicit host/guest compatibility and security boundaries.
+
 ## Proposal to balena and AnyVM
 
-Propose a maintained community App and compatibility matrix to balena,
-reusing existing KVM device mapping and update locks. Ask AnyVM for an optional
-headless appliance profile with verified supplied images, unique credentials,
-private management, required-KVM failure and graceful service shutdown.
-AnyVM already supports GUI ACPI; the proposed work is reliable service
-lifecycle integration, not basic ACPI support.
+Propose a maintained cross-OS guest adapter or balenaVirt integration and
+compatibility matrix to balena, reusing existing KVM device mapping and update
+locks. Ask AnyVM for an optional headless appliance profile with verified
+supplied images, unique credentials, private management, required-KVM failure
+and graceful service shutdown. AnyVM already supports GUI ACPI; the proposed
+work is reliable service lifecycle integration, not basic ACPI support.
 
 Suggested ownership: balena maintains host/Supervisor interfaces; AnyVM owns
 its launcher; the App publisher maintains recipes, guest readiness, patching
