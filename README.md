@@ -46,12 +46,11 @@ One pre-provisioned FreeBSD/amd64 guest booted and persisted through three
 service restarts on one disposable generic-amd64 balena device. On the same
 device, a disposable Debian 13/amd64 fixture served the bundled hello-world
 example and reported a clean stop across a service restart. Both used KVM.
-On an AMD64 runner, a Debian 13/amd64 fixture also passed boot, readiness,
-clean shutdown, restart and isolated restore under TCG. An emulated Debian
-13/arm64 guest booted and restarted, but a subsequent shutdown timed out; its
-restore was not reached. ARM64 hardware and other guest/device combinations
-remain unvalidated. The runtime requires a verified guest image and
-guest-provided readiness; compatibility must be established per target.
+On an AMD64 runner, Debian 13/amd64 and Debian 13/arm64 fixtures passed boot,
+readiness, clean shutdown, restart and isolated restore under TCG. ARM64
+hardware and other guest/device combinations remain unvalidated. The runtime
+requires a verified guest image and guest-provided readiness; compatibility
+must be established per target.
 
 This App is disabled by default. It uses AnyVM's custom qcow2/console path,
 not the upstream shared-key guest-image workflow. It requires no privileged
@@ -178,7 +177,7 @@ differ by release; verify the particular image independently.
 | `tribblix` | `Tribblix` | x86_64 | Experimental |
 | `haiku` | `Haiku` | x86_64 | No graphical console |
 | `ubuntu` | `Ubuntu` | x86_64, aarch64 | Experimental |
-| `debian` | `Debian` | x86_64, aarch64 | x86_64 device fixture tested; ARM64 TCG boot/restart passed but shutdown timed out |
+| `debian` | `Debian` | x86_64, aarch64 | x86_64 device fixture and amd64/arm64 TCG lifecycles tested; ARM64 hardware untested |
 | `rockylinux` | `Rocky Linux` | x86_64, aarch64 | Experimental |
 | `almalinux` | `AlmaLinux` | x86_64, aarch64 | Experimental |
 | `openeuler` | `openEuler` | x86_64, aarch64 | Experimental |
@@ -543,9 +542,9 @@ readiness time deliberately if necessary; container health can remain unhealthy
 past its 20-minute start period until the guest is ready. The existing shutdown
 deadline remains 300 seconds. Unsupported guest powerdown or missed deadlines
 are reported as failures; forced cleanup can require disk recovery. Test
-shutdown and restore before storing valuable data. A Debian 13/amd64 fixture
-passed that lifecycle under TCG on an AMD64 runner; other images and target
-devices still require their own acceptance.
+shutdown and restore before storing valuable data. Debian 13/amd64 and
+Debian 13/arm64 fixtures passed that lifecycle under TCG on an AMD64 runner;
+other images and target devices still require their own acceptance.
 
 The default Compose file still maps `/dev/kvm` for native operation. On an
 AMD64 host without that device, an explicitly TCG-only deployment must remove
@@ -613,9 +612,11 @@ readiness and `/hello` responses, clean powerdown, restart, and a stopped-volume
 backup restored into a separate volume. Both guests use explicit TCG on the
 AMD64 runner; this does not prove KVM or physical ARM64 support.
 
-In [this run](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/47588113533),
-the AMD64 lifecycle passed. The ARM64 fixture booted and restarted, but its
-second powerdown timed out before the restore test.
+In [this run](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/47592469339),
+both fixtures passed the complete lifecycle. An
+[earlier run](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/47588113533)
+timed out during ARM64 shutdown; a locally reproduced power-button readiness
+race was addressed in the fixture.
 
 The fixture is test-only: SSH is masked, the root password is locked, networking
 and ports are confined to the container, and a unique volume is used for each
