@@ -22,7 +22,8 @@ Both links build the repository's current source for the selected balena fleet;
 they do not install or include a guest. The ARM64 link requests Generic AARCH64
 as the default device type; verify the selection and use a separate ARM64 fleet.
 Review the instructions below before deploying. The service remains disabled
-until configured, and ARM64 hardware/KVM remains unvalidated.
+until configured. ARM64 remains experimental; one Raspberry Pi 3 KVM sample
+has been tested, but the listed ARM64 device types have not.
 
 ## Marketplace assets
 
@@ -56,12 +57,14 @@ in the same directory as the SVG.
 One pre-provisioned FreeBSD/amd64 guest booted and persisted through three
 service restarts on one disposable generic-amd64 balena device. On the same
 device, a disposable Debian 13/amd64 fixture served the bundled hello-world
-example and reported a clean stop across a service restart. Both used KVM.
-On an AMD64 runner, Debian 13/amd64 and Debian 13/arm64 fixtures passed boot,
-readiness, clean shutdown, restart and isolated restore under TCG. ARM64
-hardware and other guest/device combinations remain unvalidated. The runtime
-requires a verified guest image and guest-provided readiness; compatibility
-must be established per target.
+example and reported a clean stop across a service restart. On one Raspberry
+Pi 3 64-bit device, a separately configured Debian 13/arm64 fixture also
+served hello-world and restarted after a clean stop. These device tests used
+KVM. On an AMD64 runner, Debian 13/amd64 and Debian 13/arm64 fixtures passed
+boot, readiness, clean shutdown, restart and isolated restore under TCG.
+Other guest/device combinations remain unvalidated. The runtime requires a
+verified guest image and guest-provided readiness; compatibility must be
+established per target.
 
 This App is disabled by default. It uses AnyVM's custom qcow2/console path,
 not the upstream shared-key guest-image workflow. It requires no privileged
@@ -165,8 +168,8 @@ The table covers every selector in the pinned
 the upstream QEMU command construction passed an isolated interception test
 with a simulated ordinary host;
 it does **not** mean that OS booted, is functional or is vendor-supported on
-balena. Only the FreeBSD/amd64 guest and Debian 13/amd64 fixture described
-above have booted on a balena device. The separate guest workflow tests Debian
+balena. Only the FreeBSD/amd64 guest and the Debian 13 fixtures described above
+have booted on balena devices. The separate guest workflow tests Debian
 fixtures under TCG on an AMD64 runner, not on ARM64 hardware. Other combinations
 require guest and device acceptance. Even upstream-listed architectures may
 differ by release; verify the particular image independently.
@@ -189,7 +192,7 @@ differ by release; verify the particular image independently.
 | `tribblix` | `Tribblix` | x86_64 | Experimental |
 | `haiku` | `Haiku` | x86_64 | No graphical console |
 | `ubuntu` | `Ubuntu` | x86_64, aarch64 | Experimental |
-| `debian` | `Debian` | x86_64, aarch64 | x86_64 device fixture and amd64/arm64 TCG lifecycles tested; ARM64 hardware untested |
+| `debian` | `Debian` | x86_64, aarch64 | AMD64 and ARM64 device fixtures tested; both TCG lifecycles tested on an AMD64 runner |
 | `rockylinux` | `Rocky Linux` | x86_64, aarch64 | Experimental |
 | `almalinux` | `AlmaLinux` | x86_64, aarch64 | Experimental |
 | `openeuler` | `openEuler` | x86_64, aarch64 | Experimental |
@@ -276,10 +279,11 @@ or downloaded QEMU/firmware merely because an upstream guest supports them.
   variables into a guest, or automatic update/reboot lock is implemented.
   Secrets and guest configuration must be provisioned by the operator.
 * **Device compatibility and images:** other than one generic-amd64 device,
-  the selectable device types have not been validated on hardware. Neither
-  listed nor other boards should be assumed compatible. A supplied image must
-  satisfy the stated image, architecture, networking, readiness and shutdown
-  contracts.
+  the selectable device types have not been validated on hardware. A separate
+  test-only sample ran on one Raspberry Pi 3, which is not listed in the App.
+  Neither listed nor other boards should be assumed compatible. A supplied
+  image must satisfy the stated image, architecture, networking, readiness and
+  shutdown contracts.
 
 ## Build and deploy privately
 
@@ -452,7 +456,7 @@ not a claim that every guest boots here.
 | balena architecture | Docker name | AnyVM relationship | This adapter |
 | --- | --- | --- | --- |
 | `amd64` | `linux/amd64` | `x86_64`; AnyVM also has some i386 guests | Native `x86_64` mapped; one FreeBSD guest and one Debian fixture tested. i386 guests not mapped |
-| `aarch64` | `linux/arm64` | `aarch64`; AnyVM also has a special armv7 RISC OS guest | Native `aarch64` mapped experimentally; no hardware boot test. RISC OS not mapped |
+| `aarch64` | `linux/arm64` | `aarch64`; AnyVM also has a special armv7 RISC OS guest | Native `aarch64` experimental; one Debian fixture tested on Raspberry Pi 3. RISC OS not mapped |
 | `armv7hf` | `linux/arm/v7` | AnyVM's armv7 RISC OS uses a special fixed emulated board; this does not establish support for 32-bit balena hosts | Not mapped: no 32-bit host image/profile or native KVM contract |
 | `rpi` | `linux/arm/v6` | No matching native ARMv6 guest in the pinned AnyVM catalog | Not mapped: no 32-bit host image/profile or native KVM contract |
 | `i386` | `linux/386` | AnyVM has i386 guests, but its documented KVM host matrix targets 64-bit hosts | Not mapped: no 32-bit host image/profile or native KVM contract |
@@ -483,7 +487,7 @@ experimental candidates:
 | --- | --- | --- |
 | `generic-amd64` (Generic x86_64 GPT, default) | `amd64` | One device tested with KVM |
 | `genericx86-64-ext` (Generic x86_64 legacy MBR), `intel-nuc` | `amd64` | Not tested on these device types |
-| `generic-aarch64`, `raspberrypi4-64`, `jetson-tx2` | `aarch64` | No ARM64 hardware or KVM validation |
+| `generic-aarch64`, `raspberrypi4-64`, `jetson-tx2` | `aarch64` | Not tested on these device types |
 
 The public App was created with an AMD64 default device type. balenaHub
 currently filters its **Supported Devices** display by that architecture, so
@@ -502,18 +506,21 @@ the guest explicitly. An explicit mismatch fails the default native KVM check.
 Use a reviewed qcow2 for that architecture and a separate data volume per
 guest/profile. Each balenaCloud App or fleet has one default architecture; the
 deploy button builds the repository for the chosen fleet rather than converting
-an existing AMD64 App release into ARM64. The ARM64 build has passed a cloud
-draft build, but deployment and guest behavior are not yet verified.
+an existing AMD64 App release into ARM64.
 
-ARM64 remains **unvalidated on hardware**. It requires an ARM64 UEFI-bootable
-guest, compatible KVM/vGIC, suitable firmware, and sufficient resources. A
-board-specific image is not necessarily a QEMU `virt` guest. A listed device
-does not guarantee `/dev/kvm` or hardware compatibility: verify the exact
-balenaOS version, board and available memory before deployment. Stock balenaOS
-KVM support on Raspberry Pi 4 and Jetson TX2 has not been established here.
-The default Compose file maps `/dev/kvm`, so a missing device can prevent the
-service from starting even while the VM is disabled. ARM64-host TCG and 32-bit
-host paths are not mapped.
+ARM64 remains **experimental**. One Raspberry Pi 3 64-bit device ran a
+test-only Debian fixture with KVM, a 384 MiB guest and a 640 MiB container
+limit; an earlier 256 MiB guest failed to load its initramfs. That device
+reported undervoltage and less than 1 GiB RAM. This test does not validate the
+stock App's 1024 MiB guest default, any listed ARM64 device type, other guests,
+or backup/restore on ARM64 hardware. Use a properly powered device with
+sufficient resources. ARM64 requires a UEFI-bootable guest, compatible KVM/vGIC
+and suitable firmware. A board-specific image is not necessarily a QEMU `virt`
+guest. Verify the exact balenaOS version, board and available memory before
+deployment. Stock balenaOS KVM support on Raspberry Pi 4 and Jetson TX2 has
+not been established here. The default Compose file maps `/dev/kvm`, so a
+missing device can prevent the service from starting even while the VM is
+disabled. ARM64-host TCG and 32-bit host paths are not mapped.
 
 ## Explicit experimental emulation
 
@@ -603,9 +610,9 @@ The potential distinction is AnyVM's guest catalog and image workflow:
 this adapter launches an operator-supplied, verified qcow2 for supported
 non-balena guest OSes (for example FreeBSD or Linux), while balenaVirt is
 focused on balenaOS virtual devices. The adapter currently runs one guest,
-does not inject balena credentials into it, and has hardware acceptance on
-only one generic AMD64 device. ARM64 image builds and CI are not proof of
-ARM64 KVM or board support.
+does not inject balena credentials into it, and has limited hardware evidence
+from one generic AMD64 device and one Raspberry Pi 3 ARM64 test fixture.
+Image builds and CI alone are not proof of KVM or board support.
 
 Position this as a complementary cross-OS backend, ideally integrated with
 or interoperable with existing balenaVirt lifecycle and update-lock
@@ -728,11 +735,13 @@ and temporarily replaces that device's workload. It checks fleet membership,
 online/update state, power warnings, available resource telemetry and
 conflicting inherited `ANYVM_`/`SAMPLE_` variables, then repeats the checks
 after the build. The device must have `/dev/kvm`, at least 2 GiB total memory,
-1.5 GiB available memory and 4 GiB free storage. The current Raspberry Pi 3
-test device reports undervoltage and less than 2 GiB RAM: build its draft if
-desired, but do not run the VM on it until the device is replaced or those
-constraints are resolved. A different fleet or device type also requires an
-explicit update to the workflow and test-runner allowlists.
+1.5 GiB available memory and 4 GiB free storage. The Raspberry Pi 3 test
+device reports undervoltage and less than 2 GiB RAM, so this workflow still
+rejects it. A separately configured 384 MiB guest was tested there with
+explicit operator authorization; this does not establish a safe power or
+resource baseline. Use a properly powered device meeting the workflow
+thresholds for routine testing. A different fleet or device type also requires
+an explicit update to the workflow and test-runner allowlists.
 
 For a device test the workflow prints a `RESTORE_PLAN`, pins only the selected
 device to the draft, checks hello-world readiness and a clean service restart,
