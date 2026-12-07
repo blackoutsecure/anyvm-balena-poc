@@ -10,15 +10,19 @@ for review by [AnyVM](https://anyvm.org/) and
 An independent proof of concept for running an operator-supplied
 virtual machine with AnyVM on balenaOS: native KVM by default, with bounded
 experimental TCG guest-architecture overrides on AMD64. This is a proposal, not an
-official balena or AnyVM product, supported marketplace listing, universal OS
-installer, or production-ready appliance. A completed review or endorsement is
-not implied.
+official balena or AnyVM product, universal OS installer, or production-ready
+appliance. Its public marketplace listing is an unsupported community preview;
+a completed review or endorsement is not implied.
 
 [![Deploy with balena](https://www.balena.io/deploy.svg)](https://dashboard.balena-cloud.com/deploy?repoUrl=https%3A%2F%2Fgithub.com%2Fblackoutsecure%2Fanyvm-balena-poc)
 
-The button uses the repository's current source to create or deploy to a
-balena fleet; it does not install or include a guest. Review the instructions
-below before deploying. The service remains disabled until configured.
+[Deploy for ARM64 (experimental)](https://dashboard.balena-cloud.com/deploy?repoUrl=https%3A%2F%2Fgithub.com%2Fblackoutsecure%2Fanyvm-balena-poc&defaultDeviceType=generic-aarch64)
+
+Both links build the repository's current source for the selected balena fleet;
+they do not install or include a guest. The ARM64 link requests Generic AARCH64
+as the default device type; verify the selection and use a separate ARM64 fleet.
+Review the instructions below before deploying. The service remains disabled
+until configured, and ARM64 hardware/KVM remains unvalidated.
 
 ## Marketplace assets
 
@@ -34,7 +38,8 @@ The root `balena.yml` follows balena's
 and deploy-time environment defaults. It does not change host configuration
 variables. Listed device types are experimental selections, not hardware
 certifications; see [host architectures and selectable devices](#host-architectures-and-selectable-devices).
-The App remains private until its visibility is explicitly changed.
+[The community App is listed on balenaHub](https://hub.balena.io/apps/2435655/anyvm-balena-poc);
+its visibility is controlled in balenaCloud.
 [balenaHub content follows the App's selected release](https://docs.balena.io/learn/develop/apps#release-management),
 so changing this source manifest alone does not update an existing release.
 Deploying from balenaHub instead builds the latest linked repository source
@@ -256,10 +261,9 @@ or downloaded QEMU/firmware merely because an upstream guest supports them.
 
 ## What is not integrated
 
-* **Marketplace publication and automatic guest provisioning:** this public
-  repository is a deployable proposal, not a published balenaHub listing.
-  It does not import AnyVM's catalog images, inject credentials, install an OS,
-  or offer a native picker. Upstream shared credentials are not used.
+* **Automatic guest provisioning:** the published community preview does not
+  import AnyVM's catalog images, inject credentials, install an OS, or offer a
+  native picker. Upstream shared credentials are not used.
 * **Display and management:** VNC, graphical desktops, interactive serial,
   SSH/telnet publication and upstream special guest-agent transports are not
   exposed. Desktop-oriented guests are therefore headless experiments only.
@@ -480,6 +484,13 @@ experimental candidates:
 | `generic-amd64` (Generic x86_64 GPT, default) | `amd64` | One device tested with KVM |
 | `genericx86-64-ext` (Generic x86_64 legacy MBR), `intel-nuc` | `amd64` | Not tested on these device types |
 | `generic-aarch64`, `raspberrypi4-64`, `jetson-tx2` | `aarch64` | No ARM64 hardware or KVM validation |
+
+The public App was created with an AMD64 default device type. balenaHub
+currently filters its **Supported Devices** display by that architecture, so
+the ARM64 entries in the release contract do not appear in that list. To try
+ARM64, use the [ARM64 deploy link](https://dashboard.balena-cloud.com/deploy?repoUrl=https%3A%2F%2Fgithub.com%2Fblackoutsecure%2Fanyvm-balena-poc&defaultDeviceType=generic-aarch64),
+verify the selected ARM64 device type, and create or select a separate ARM64
+fleet. balenaCloud builds the same repository source for that fleet.
 
 The Deploy with balena dialog may also show unlisted types, including unsupported
 32-bit devices; choose only a suitable listed candidate. The shared Compose

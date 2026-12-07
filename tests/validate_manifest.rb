@@ -7,7 +7,7 @@ root = File.expand_path("..", __dir__)
 manifest = YAML.safe_load(File.read(File.join(root, "balena.yml")))
 abort "App manifest must be a mapping" unless manifest.is_a?(Hash)
 abort "App type must be sw.application" unless manifest["type"] == "sw.application"
-%w[name description].each do |field|
+%w[name description post-provisioning].each do |field|
   abort "App #{field} is required" unless manifest[field].is_a?(String) && !manifest[field].strip.empty?
 end
 abort "App version must be semver" unless manifest["version"].is_a?(String) &&
