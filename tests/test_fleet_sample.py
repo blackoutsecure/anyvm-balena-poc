@@ -118,6 +118,8 @@ class FleetSample(unittest.TestCase):
 
         read_fd, write_fd = os.pipe()
         errors = []
+        blocked = threading.Event()
+        write = os.write
 
         class Output:
             def fileno(self):
@@ -137,6 +139,13 @@ class FleetSample(unittest.TestCase):
             except Exception as error:
                 errors.append(error)
 
+        def track_write(fd, data):
+            try:
+                return write(fd, data)
+            except BlockingIOError:
+                blocked.set()
+                raise
+
         try:
             os.set_blocking(write_fd, False)
             try:
@@ -148,11 +157,12 @@ class FleetSample(unittest.TestCase):
                 with patch.object(fixture_bootstrap.urllib.request, "build_opener", return_value=Opener()):
                     with patch.object(fixture_bootstrap.time, "sleep", side_effect=StopObservation):
                         with patch.object(sys, "stdout", Output()):
-                            worker = threading.Thread(target=observe, daemon=True)
-                            worker.start()
-                            threading.Event().wait(0.1)
-                            os.read(read_fd, 4096)
-                            worker.join(timeout=3)
+                            with patch.object(fixture_bootstrap.os, "write", side_effect=track_write):
+                                worker = threading.Thread(target=observe, daemon=True)
+                                worker.start()
+                                self.assertTrue(blocked.wait(3), "observer never reached the full pipe")
+                                os.read(read_fd, 4096)
+                                worker.join(timeout=3)
             self.assertFalse(worker.is_alive(), "observer did not recover when the log pipe drained")
             self.assertEqual(errors, [])
             os.set_blocking(read_fd, False)
