@@ -14,6 +14,19 @@ official balena or AnyVM product, universal OS installer, or production-ready
 appliance. Its public marketplace listing is an unsupported community preview;
 a completed review or endorsement is not implied.
 
+> **Security warning:** The pinned Ubuntu 24.04 QEMU package is reported
+> vulnerable to [CVE-2026-3886](https://ubuntu.com/security/CVE-2026-3886),
+> which Ubuntu rates high for potential VM escape. Common guest profiles expose
+> virtio-gpu even with the display disabled. Do not use this preview as a
+> security boundary or run guests on production or sensitive devices while
+> the issue remains unresolved.
+>
+> Local rebuilds also contain APT 2.8.3, affected by
+> [CVE-2026-109518](https://ubuntu.com/security/notices/USN-8996-1). The App
+> does not install packages at runtime; use a fixed package or base before
+> performing package installations. These advisories are not a complete
+> vulnerability or license review.
+
 [![Deploy with balena](https://www.balena.io/deploy.svg)](https://dashboard.balena-cloud.com/deploy?repoUrl=https%3A%2F%2Fgithub.com%2Fblackoutsecure%2Fanyvm-balena-poc)
 
 [Deploy for ARM64 (experimental)](https://dashboard.balena-cloud.com/deploy?repoUrl=https%3A%2F%2Fgithub.com%2Fblackoutsecure%2Fanyvm-balena-poc&defaultDeviceType=generic-aarch64)
