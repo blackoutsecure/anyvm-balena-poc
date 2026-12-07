@@ -74,11 +74,11 @@ container still has third-party dependencies and requires vulnerability,
 license and provenance review.
 
 The adapter intercepts the pinned launcher's QEMU command to enforce these
-boundaries; it is an interim compatibility layer, not a new AnyVM API. A native
-AnyVM headless appliance mode exposing verified-image, private-management,
-required-KVM and graceful-shutdown controls could replace that interception.
-The balena App would then retain only device mapping, configuration, persistent
-storage and deployment wiring.
+boundaries; it is an interim compatibility layer, not a new AnyVM API. AnyVM
+has since implemented an opt-in headless interface on upstream `main`. That
+interface is not in the App's pinned v0.7.8 release and is not yet integrated
+or validated with this adapter. It could eventually replace the interception
+after a versioned release and the integration checks below.
 
 ## Image-based operation: no guest OS installation
 
@@ -627,10 +627,31 @@ support with explicit host/guest compatibility and security boundaries.
 
 Propose a maintained cross-OS guest adapter or balenaVirt integration and
 compatibility matrix to balena, reusing existing KVM device mapping and update
-locks. Ask AnyVM for an optional headless appliance profile with verified
-supplied images, unique credentials, private management, required-KVM failure
-and graceful service shutdown. AnyVM already supports GUI ACPI; the proposed
-work is reliable service lifecycle integration, not basic ACPI support.
+locks. In response to [anyvm-org/anyvm#95](https://github.com/anyvm-org/anyvm/issues/95),
+AnyVM implemented opt-in service controls on upstream `main`: supplied-image
+size and digest checks, required acceleration, loopback-only forwarding,
+disabled SSH/VNC listeners, private Unix HMP/QMP, a read-only seed disk,
+supervised shutdown, lifecycle status and JSON dry-run output. See the
+[reviewed source revision](https://github.com/anyvm-org/anyvm/tree/81a148777f4dcfb630e0d34645621196b30faba1)
+and its [passing headless workflow](https://github.com/anyvm-org/anyvm/actions/runs/47741897380).
+The 61 upstream headless unit tests also passed in an isolated AMD64 container.
+An isolated dry run with installed QEMU also checked private sockets, a
+loopback forward, explicit TCG, checksum rejection and failure without required
+KVM; it did not launch a guest. These results do **not** establish
+compatibility with this adapter, which still uses the released v0.7.8 launcher.
+
+Before replacing interception, validate a pinned release against the App's
+existing contracts:
+
+* Preserve verified HTTPS acquisition, persistent overlays, profile and volume
+  protections; upstream checks apply to a supplied local image.
+* Keep native KVM failure and explicitly opted-in, bounded TCG distinct, and
+  test private management, forwards, shutdown and restart on each target.
+* Retain guest-provided readiness: upstream `running` status is not guest
+  readiness. `--supervise` requires a monitor; `--serial off` writes a file,
+  so evaluate log delivery and retention before changing the current console.
+* Treat `--seed` as opt-in provisioning, with unique credentials and no
+  automatic forwarding of host environment or balena credentials.
 
 Suggested ownership: balena maintains host/Supervisor interfaces; AnyVM owns
 its launcher; the App publisher maintains recipes, guest readiness, patching

@@ -1,18 +1,19 @@
 ---
 name: AnyVM on balena - Community Preview
 type: sw.application
-version: 0.1.2
+version: 0.1.3
 description: >-
   Community-contributed by BlackOut Secure (https://blackoutsecure.app) for review
   by AnyVM (https://anyvm.org/) and @neilpang. Experimental and disabled by
-  default. The source builds for AMD64 and ARM64 fleets. Native KVM requires
-  usable /dev/kvm, a reviewed qcow2, and sufficient resources. One
-  generic-amd64 device and a test-only ARM64 Raspberry Pi 3 sample have been
-  tested. Other devices remain unvalidated. Bounded AMD64-host TCG overrides
-  are opt-in. Not an official product.
+  default. The source builds for AMD64 and ARM64 fleets and pins AnyVM v0.7.8.
+  Native KVM requires usable /dev/kvm, a reviewed qcow2, and sufficient
+  resources. One generic-amd64 device and a test-only ARM64 Raspberry Pi 3
+  sample have been tested. Other devices remain unvalidated. Bounded
+  AMD64-host TCG overrides are opt-in. Not an official product.
 post-provisioning: |-
   **Experimental community preview.** The VM is disabled by default and no
-  guest image is included.
+  guest image is included. This App pins AnyVM v0.7.8; the newer upstream
+  headless interface is not yet integrated.
 
   **ARM64:** [Deploy to a separate ARM64 fleet](https://dashboard.balena-cloud.com/deploy?repoUrl=https%3A%2F%2Fgithub.com%2Fblackoutsecure%2Fanyvm-balena-poc&defaultDeviceType=generic-aarch64)
   and verify the selected device type. This App's balenaHub device list reflects
