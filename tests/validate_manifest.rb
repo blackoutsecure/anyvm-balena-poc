@@ -12,6 +12,9 @@ abort "App type must be sw.application" unless manifest["type"] == "sw.applicati
 end
 abort "App version must be semver" unless manifest["version"].is_a?(String) &&
   manifest["version"].match?(/\A(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:[-+][0-9A-Za-z.-]+)?\z/)
+image_versions = File.read(File.join(root, "Dockerfile.anyvm.template"))
+  .scan(/\borg\.opencontainers\.image\.version="([^"]+)"/).flatten
+abort "Image version label must match the App version" unless image_versions == [manifest["version"]]
 
 assets = manifest.fetch("assets")
 %w[repository logo].each do |name|
