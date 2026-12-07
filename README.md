@@ -84,11 +84,12 @@ fixture served the bundled hello-world example and reported a clean stop
 across a service restart. On one Raspberry Pi 3 64-bit device, a separately
 configured Debian 13/arm64 fixture also served hello-world and restarted after
 a clean stop. These device tests used KVM and do not validate the current
-graphics mode. Previously, Debian 13/amd64 and Debian 13/arm64 fixtures also
-passed boot, readiness, clean shutdown, restart and isolated restore under TCG
-on an AMD64 runner. Other guest/device combinations remain unvalidated. The
-runtime requires a verified guest image and guest-provided readiness;
-compatibility must be established per target.
+graphics mode. With version 0.1.5, Debian 13/amd64 and Debian 13/arm64 fixtures
+[passed](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/47884610228)
+boot, readiness, clean shutdown, restart and isolated restore under TCG on an
+AMD64 runner. Other guest/device combinations remain unvalidated. The runtime
+requires a verified guest image and guest-provided readiness; compatibility
+must be established per target.
 
 This App is disabled by default. It uses AnyVM's custom qcow2/console path,
 not the upstream shared-key guest-image workflow. It requires no privileged
@@ -539,17 +540,17 @@ ARM64 remains **experimental**. Before version 0.1.5, one Raspberry Pi 3
 640 MiB container limit; an earlier 256 MiB guest failed to load its
 initramfs. That device reported undervoltage and less than 1 GiB RAM. During
 one power-off, the guest kernel logged a virtio-GPU queue warning before
-powering down; its cause is
-unconfirmed. This test does not validate the current graphics mode, the stock
-App's 1024 MiB guest default, any listed ARM64 device type, other guests, or
-backup/restore on ARM64 hardware. Use a properly powered device with
-sufficient resources. ARM64 requires a UEFI-bootable guest, compatible KVM/vGIC
-and suitable firmware. A board-specific image is not necessarily a QEMU `virt`
-guest. Verify the exact balenaOS version, board and available memory before
-deployment. Stock balenaOS KVM support on Raspberry Pi 4 and Jetson TX2 has
-not been established here. The default Compose file maps `/dev/kvm`, so a
-missing device can prevent the service from starting even while the VM is
-disabled. ARM64-host TCG and 32-bit host paths are not mapped.
+powering down; its cause is unconfirmed. This test does not validate the
+current graphics mode, the stock App's 1024 MiB guest default, any listed ARM64
+device type, other guests, or backup/restore on ARM64 hardware. Use a properly
+powered device with sufficient resources. ARM64 requires a UEFI-bootable
+guest, compatible KVM/vGIC and suitable firmware. A board-specific image is
+not necessarily a QEMU `virt` guest. Verify the exact balenaOS version, board
+and available memory before deployment. Stock balenaOS KVM support on
+Raspberry Pi 4 and Jetson TX2 has not been established here. The default
+Compose file maps `/dev/kvm`, so a missing device can prevent the service from
+starting even while the VM is disabled. ARM64-host TCG and 32-bit host paths
+are not mapped.
 
 ## Explicit experimental emulation
 
@@ -611,8 +612,8 @@ past its 20-minute start period until the guest is ready. The existing shutdown
 deadline remains 300 seconds. Unsupported guest powerdown or missed deadlines
 are reported as failures; forced cleanup can require disk recovery. Test
 shutdown and restore before storing valuable data. Debian 13/amd64 and
-Debian 13/arm64 fixtures previously passed that lifecycle under TCG on an
-AMD64 runner; other images and target devices still require their own
+Debian 13/arm64 fixtures passed that lifecycle for version 0.1.5 under TCG
+on an AMD64 runner; other images and target devices still require their own
 acceptance.
 
 The default Compose file still maps `/dev/kvm` for native operation. On an
@@ -733,10 +734,11 @@ readiness and `/hello` responses, clean powerdown, restart, and a stopped-volume
 backup restored into a separate volume. Both guests use explicit TCG on the
 AMD64 runner; this does not prove KVM or physical ARM64 support.
 
-Before the graphics change, in
-[this run](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/47592469339),
-both fixtures passed the complete lifecycle. An
-[earlier run](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/47588113533)
+In [this run](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/47884610228),
+both fixtures passed the complete lifecycle with version 0.1.5's graphics. An
+[earlier run](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/47592469339)
+passed before the graphics change. A
+[preceding run](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/47588113533)
 timed out during ARM64 shutdown; a locally reproduced power-button readiness
 race was addressed in the fixture.
 
