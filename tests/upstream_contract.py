@@ -4,10 +4,12 @@ import contextlib
 import builtins
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import platform
 import runpy
+import socket
 import subprocess
 import sys
 import tempfile
@@ -22,6 +24,28 @@ spec.loader.exec_module(adapter)
 original_popen, original_exists, original_access = subprocess.Popen, os.path.exists, os.access
 original_open, original_listdir = builtins.open, os.listdir
 host_arch = "aarch64" if platform.machine() in ("aarch64", "arm64") else "x86_64"
+
+
+def assert_no_virtio_graphics(socket_path):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(10)
+        connection.connect(str(socket_path))
+        with connection.makefile("rwb", buffering=0) as stream:
+            assert "QMP" in json.loads(stream.readline())
+            for request_id, request in enumerate((
+                {"execute": "qmp_capabilities"},
+                {"execute": "human-monitor-command", "arguments": {"command-line": "info qtree"}},
+            ), 1):
+                request["id"] = request_id
+                stream.write(json.dumps(request).encode() + b"\n")
+                while True:
+                    reply = json.loads(stream.readline())
+                    if reply.get("id") == request_id:
+                        assert "error" not in reply, reply
+                        break
+            tree = reply["return"].lower()
+            assert "virtio-gpu" not in tree and "virtio-vga" not in tree, tree
+
 
 with tempfile.TemporaryDirectory(dir="/data") as directory:
     data = Path(directory)
@@ -50,6 +74,8 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
             "ANYVM_ENABLE_IPV6": "1", "ANYVM_DEBUG": "1",
             "ANYVM_FORWARD_PORTS": "tcp:18081:8080,udp:1053:53",
         }))
+    else:
+        scenarios.append(("freebsd", host_arch, "tcg", "emulator-smoke-only", {}))
     scenarios.extend(
         ("freebsd", host_arch, "kvm", f"{variable}={value}", {variable: value})
         for variable, catalog in (
@@ -110,6 +136,12 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
                 assert "-chardev" not in normalized
                 assert normalized[normalized.index("-monitor") + 1] == "none"
                 assert normalized[normalized.index("-qmp") + 1] == f"unix:{data}/qmp.sock,server=on,wait=off"
+                for index, option in enumerate(normalized[:-1]):
+                    value = normalized[index + 1].lower()
+                    if option == "-vga":
+                        assert not value.startswith("virtio")
+                    if option in ("-device", "-global"):
+                        assert "virtio-gpu" not in value and "virtio-vga" not in value
                 captured.append(normalized)
                 return Mock(pid=os.getpid(), wait=Mock(return_value=0))
             return original_popen(command, *args, **kwargs)
@@ -135,7 +167,17 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
             print(output.getvalue(), file=sys.stderr)
             raise
         print(f"PASS: {guest} {arch} {acceleration} {host} command construction (no guest boot)")
-        smoke_key = (arch, tuple(sorted(overrides.items())))
+        command = captured[0] if isinstance(captured[0], list) else []
+        graphics = tuple(
+            (option, command[index + 1])
+            for index, option in enumerate(command[:-1])
+            if option in ("-machine", "-vga") or (
+                option == "-device" and any(
+                    name in command[index + 1].lower() for name in ("vga", "gpu", "ramfb")
+                )
+            )
+        )
+        smoke_key = (arch, graphics, tuple(sorted(overrides.items())))
         if acceleration == "tcg" and smoke_key not in smoke_tested:
             process = subprocess.Popen(
                 ["/usr/bin/" + adapter.QEMU_BINARIES[arch]] + captured[0] + ["-S"],
@@ -147,6 +189,7 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
                     time.sleep(0.05)
                 if process.poll() is not None:
                     raise AssertionError(process.communicate()[0].decode())
+                assert_no_virtio_graphics(data / "qmp.sock")
                 status = adapter.qmp("query-status", data)
                 assert status["return"]["status"] == "prelaunch", status
                 adapter.qmp("quit", data)

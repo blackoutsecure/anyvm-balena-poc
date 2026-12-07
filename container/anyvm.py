@@ -382,6 +382,30 @@ def normalize_qemu(args, env, data=DATA, arch="x86_64"):
             result.extend(replacements[option])
             index += 2
             continue
+        if option in ("-vga", "-device", "-global"):
+            if index + 1 == len(args):
+                raise ValueError(f"upstream QEMU option {option} requires a value")
+            value = args[index + 1]
+            virtio_gpu = any(name in value.lower() for name in ("virtio-gpu", "virtio-vga"))
+            if option == "-vga" and value.lower().startswith("virtio"):
+                if arch != "x86_64" or value != "virtio":
+                    raise ValueError("unexpected upstream virtio graphics mode")
+                value = "std"
+            elif option == "-device" and virtio_gpu:
+                if arch != "aarch64" or value != "virtio-gpu-pci":
+                    raise ValueError("unexpected upstream virtio graphics device")
+                value = "ramfb"
+            elif option == "-global" and virtio_gpu:
+                if arch == "x86_64" and re.fullmatch(r"virtio-vga\.(xres|yres)=[0-9]+", value):
+                    value = "VGA." + value.removeprefix("virtio-vga.")
+                elif arch == "aarch64" and re.fullmatch(r"virtio-gpu-pci\.(xres|yres)=[0-9]+", value):
+                    index += 2
+                    continue
+                else:
+                    raise ValueError("unexpected upstream virtio graphics property")
+            result.extend([option, value])
+            index += 2
+            continue
         if option == "-cpu":
             if cpu_seen or index + 1 == len(args):
                 raise ValueError("upstream CPU contract is missing or duplicated")

@@ -16,16 +16,25 @@ a completed review or endorsement is not implied.
 
 > **Security warning:** The pinned Ubuntu 24.04 QEMU package is reported
 > vulnerable to [CVE-2026-3886](https://ubuntu.com/security/CVE-2026-3886),
-> which Ubuntu rates high for potential VM escape. Common guest profiles expose
-> virtio-gpu even with the display disabled. Do not use this preview as a
-> security boundary or run guests on production or sensitive devices while
-> the issue remains unresolved.
+> which Ubuntu rates high for potential VM escape. The adapter replaces the
+> pinned launcher's virtio graphics with standard VGA on x86 or `ramfb` on
+> ARM64 and rejects unexpected virtio graphics devices or properties in the
+> intercepted command. This reduces exposure; it does **not** patch QEMU or
+> establish a security boundary. Do not run guests on production or sensitive
+> devices while the issue remains unresolved.
 >
-> Local rebuilds also contain APT 2.8.3, affected by
-> [CVE-2026-109518](https://ubuntu.com/security/notices/USN-8996-1). The App
-> does not install packages at runtime; use a fixed package or base before
-> performing package installations. These advisories are not a complete
-> vulnerability or license review.
+> Version 0.1.5 upgrades APT and its library to Ubuntu's fixed
+> `2.8.4ubuntu0.1` for
+> [CVE-2026-109518](https://ubuntu.com/security/notices/USN-8996-1). Packages
+> are obtained during the build from signed HTTPS Ubuntu sources with redirects
+> and retries disabled; the App does not install packages at runtime. These
+> measures are not a complete vulnerability or license review.
+
+> **Compatibility:** The graphics change can affect existing guest images.
+> Existing profiles reuse their volumes with the new virtual graphics. Back up
+> the entire volume and validate a copy before upgrading. Existing hardware
+> tests predate this change; the new graphics mode has not been revalidated
+> on those devices.
 
 [![Deploy with balena](https://www.balena.io/deploy.svg)](https://dashboard.balena-cloud.com/deploy?repoUrl=https%3A%2F%2Fgithub.com%2Fblackoutsecure%2Fanyvm-balena-poc)
 
@@ -36,7 +45,8 @@ they do not install or include a guest. The ARM64 link requests Generic AARCH64
 as the default device type; verify the selection and use a separate ARM64 fleet.
 Review the instructions below before deploying. The service remains disabled
 until configured. ARM64 remains experimental; one Raspberry Pi 3 KVM sample
-has been tested, but the listed ARM64 device types have not.
+was tested before the graphics change, but the listed ARM64 device types and
+the new graphics mode have not been tested on hardware.
 
 ## Marketplace assets
 
@@ -67,17 +77,18 @@ in the same directory as the SVG.
 
 ## What works today
 
-One pre-provisioned FreeBSD/amd64 guest booted and persisted through three
-service restarts on one disposable generic-amd64 balena device. On the same
-device, a disposable Debian 13/amd64 fixture served the bundled hello-world
-example and reported a clean stop across a service restart. On one Raspberry
-Pi 3 64-bit device, a separately configured Debian 13/arm64 fixture also
-served hello-world and restarted after a clean stop. These device tests used
-KVM. On an AMD64 runner, Debian 13/amd64 and Debian 13/arm64 fixtures passed
-boot, readiness, clean shutdown, restart and isolated restore under TCG.
-Other guest/device combinations remain unvalidated. The runtime requires a
-verified guest image and guest-provided readiness; compatibility must be
-established per target.
+Before version 0.1.5 changed graphics, one pre-provisioned FreeBSD/amd64 guest
+booted and persisted through three service restarts on one disposable
+generic-amd64 balena device. On the same device, a disposable Debian 13/amd64
+fixture served the bundled hello-world example and reported a clean stop
+across a service restart. On one Raspberry Pi 3 64-bit device, a separately
+configured Debian 13/arm64 fixture also served hello-world and restarted after
+a clean stop. These device tests used KVM and do not validate the current
+graphics mode. Previously, Debian 13/amd64 and Debian 13/arm64 fixtures also
+passed boot, readiness, clean shutdown, restart and isolated restore under TCG
+on an AMD64 runner. Other guest/device combinations remain unvalidated. The
+runtime requires a verified guest image and guest-provided readiness;
+compatibility must be established per target.
 
 This App is disabled by default. It uses AnyVM's custom qcow2/console path,
 not the upstream shared-key guest-image workflow. It requires no privileged
@@ -121,8 +132,9 @@ golden image, but is unnecessary on each device and is not automated here.
 ## Choose a target and prepare an image
 
 1. Use a disposable device with working `/dev/kvm`, sufficient storage and
-   memory, and Supervisor 14.10.11 or newer. One generic-amd64 device has been
-   tested; the other listed device types have not been validated on hardware.
+   memory, and Supervisor 14.10.11 or newer. One generic-amd64 device was
+   tested before the graphics change; the current graphics mode and other
+   listed device types have not been validated on hardware.
    Host and guest architectures must match in the default KVM mode. The profile
    never silently falls back to TCG; see
    [explicit emulation](#explicit-experimental-emulation) for the separately
@@ -182,14 +194,15 @@ the upstream QEMU command construction passed an isolated interception test
 with a simulated ordinary host;
 it does **not** mean that OS booted, is functional or is vendor-supported on
 balena. Only the FreeBSD/amd64 guest and the Debian 13 fixtures described above
-have booted on balena devices. The separate guest workflow tests Debian
+have booted on balena devices, using earlier graphics. The current graphics
+mode requires hardware revalidation. The separate guest workflow tests Debian
 fixtures under TCG on an AMD64 runner, not on ARM64 hardware. Other combinations
 require guest and device acceptance. Even upstream-listed architectures may
 differ by release; verify the particular image independently.
 
 | `ANYVM_OS` | Readiness `guest_os` | Mapped native guest architectures | Notes |
 | --- | --- | --- | --- |
-| `freebsd` | `FreeBSD` | x86_64, aarch64 | One x86_64 guest tested |
+| `freebsd` | `FreeBSD` | x86_64, aarch64 | One x86_64 guest tested with earlier graphics |
 | `hardenedbsd` | `HardenedBSD` | x86_64 | Experimental |
 | `hyprbsd` | `HyprBSD` | x86_64 | No graphical console |
 | `opnsense` | `OPNsense` | x86_64 | No WAN/LAN or firewall passthrough |
@@ -205,7 +218,7 @@ differ by release; verify the particular image independently.
 | `tribblix` | `Tribblix` | x86_64 | Experimental |
 | `haiku` | `Haiku` | x86_64 | No graphical console |
 | `ubuntu` | `Ubuntu` | x86_64, aarch64 | Experimental |
-| `debian` | `Debian` | x86_64, aarch64 | AMD64 and ARM64 device fixtures tested; both TCG lifecycles tested on an AMD64 runner |
+| `debian` | `Debian` | x86_64, aarch64 | AMD64 and ARM64 device fixtures tested with earlier graphics; TCG lifecycle tested on an AMD64 runner |
 | `rockylinux` | `Rocky Linux` | x86_64, aarch64 | Experimental |
 | `almalinux` | `AlmaLinux` | x86_64, aarch64 | Experimental |
 | `openeuler` | `openEuler` | x86_64, aarch64 | Experimental |
@@ -291,12 +304,12 @@ or downloaded QEMU/firmware merely because an upstream guest supports them.
   guest patching, backup, Supervisor API access, automatic injection of balena
   variables into a guest, or automatic update/reboot lock is implemented.
   Secrets and guest configuration must be provisioned by the operator.
-* **Device compatibility and images:** other than one generic-amd64 device,
-  the selectable device types have not been validated on hardware. A separate
-  test-only sample ran on one Raspberry Pi 3, which is not listed in the App.
-  Neither listed nor other boards should be assumed compatible. A supplied
-  image must satisfy the stated image, architecture, networking, readiness and
-  shutdown contracts.
+* **Device compatibility and images:** an earlier version ran on one
+  generic-amd64 device and a separate test-only Raspberry Pi 3 sample, which
+  is not listed in the App. The new graphics mode and other selectable device
+  types have not been validated on hardware. Neither listed nor other boards
+  should be assumed compatible. A supplied image must satisfy the stated
+  image, architecture, networking, readiness and shutdown contracts.
 
 ## Build and deploy privately
 
@@ -404,7 +417,7 @@ documented/pinned CLI options and environment-dependent behavior.
 | Other `--nc` / `--disktype` values or comma-appended device options | Bounded virtual-device mappings only. RISC-V/POWER defaults remain intact, including NetBSD/riscv64 MMIO transport; a generic PCI override can leave it without its disk/NIC |
 | `--ssh-port` / `--sshport`, `--ssh-name`, `--host-ssh-port`, `--public-ssh`, `--accept-vm-ssh` | Security policy, not a balena prohibition: no guest SSH/telnet publication, shared-key workflow, SSH aliases, reverse-host SSH or host authorized-key changes |
 | `--serial`, `--mon` | Management policy: serial output goes to service stdout; HMP/TCP management is removed and QMP stays on a private Unix socket. Serial is not a mapped physical UART or interactive guest shell |
-| `--vnc`, `--vnc-password`, `--public-vnc`, `--vga`, `--res` / `--resolution` | Headless-profile policy: VNC is off; no authenticated desktop gateway or render-device wiring is implemented. A separate balena display service could be designed, but these variables cannot enable it |
+| `--vnc`, `--vnc-password`, `--public-vnc`, `--vga`, `--res` / `--resolution` | Headless-profile policy: VNC is off and the adapter replaces upstream virtio graphics as described in the security warning. No authenticated desktop gateway or render-device wiring is implemented |
 | `--remote-vnc`, `--remote-vnc-link-file` | Security/dependency policy: public tunnels and their helper executables are disabled; no automatic outbound console publication |
 | `--console` / `-c`, `--detach` / `-d` | Lifecycle policy: foreground console mode is fixed so the adapter owns QEMU until shutdown. Detached processes would undermine stop/exit reporting; stdin is not an interactive console |
 | `--boot-timeout-sec`, `--exec-timeout-sec` | Wrong execution path: the foreground console path skips upstream SSH/telnet boot probes, command execution and retry loops. Use the adapter readiness/stop deadlines; no automatic guest restart/retry is added |
@@ -468,8 +481,8 @@ not a claim that every guest boots here.
 
 | balena architecture | Docker name | AnyVM relationship | This adapter |
 | --- | --- | --- | --- |
-| `amd64` | `linux/amd64` | `x86_64`; AnyVM also has some i386 guests | Native `x86_64` mapped; one FreeBSD guest and one Debian fixture tested. i386 guests not mapped |
-| `aarch64` | `linux/arm64` | `aarch64`; AnyVM also has a special armv7 RISC OS guest | Native `aarch64` experimental; one Debian fixture tested on Raspberry Pi 3. RISC OS not mapped |
+| `amd64` | `linux/amd64` | `x86_64`; AnyVM also has some i386 guests | Native `x86_64` mapped; one FreeBSD guest and one Debian fixture tested with earlier graphics. i386 guests not mapped |
+| `aarch64` | `linux/arm64` | `aarch64`; AnyVM also has a special armv7 RISC OS guest | Native `aarch64` experimental; one Debian fixture tested on Raspberry Pi 3 with earlier graphics. RISC OS not mapped |
 | `armv7hf` | `linux/arm/v7` | AnyVM's armv7 RISC OS uses a special fixed emulated board; this does not establish support for 32-bit balena hosts | Not mapped: no 32-bit host image/profile or native KVM contract |
 | `rpi` | `linux/arm/v6` | No matching native ARMv6 guest in the pinned AnyVM catalog | Not mapped: no 32-bit host image/profile or native KVM contract |
 | `i386` | `linux/386` | AnyVM has i386 guests, but its documented KVM host matrix targets 64-bit hosts | Not mapped: no 32-bit host image/profile or native KVM contract |
@@ -498,7 +511,7 @@ experimental candidates:
 
 | balena device type | Host architecture | Hardware status |
 | --- | --- | --- |
-| `generic-amd64` (Generic x86_64 GPT, default) | `amd64` | One device tested with KVM |
+| `generic-amd64` (Generic x86_64 GPT, default) | `amd64` | One device tested with KVM before the graphics change |
 | `genericx86-64-ext` (Generic x86_64 legacy MBR), `intel-nuc` | `amd64` | Not tested on these device types |
 | `generic-aarch64`, `raspberrypi4-64`, `jetson-tx2` | `aarch64` | Not tested on these device types |
 
@@ -521,14 +534,15 @@ guest/profile. Each balenaCloud App or fleet has one default architecture; the
 deploy button builds the repository for the chosen fleet rather than converting
 an existing AMD64 App release into ARM64.
 
-ARM64 remains **experimental**. One Raspberry Pi 3 64-bit device ran a
-test-only Debian fixture with KVM, a 384 MiB guest and a 640 MiB container
-limit; an earlier 256 MiB guest failed to load its initramfs. That device
-reported undervoltage and less than 1 GiB RAM. During one power-off, the guest
-kernel logged a virtio-GPU queue warning before powering down; its cause is
-unconfirmed. This test does not validate the stock App's 1024 MiB guest
-default, any listed ARM64 device type, other guests, or backup/restore on
-ARM64 hardware. Use a properly powered device with
+ARM64 remains **experimental**. Before version 0.1.5, one Raspberry Pi 3
+64-bit device ran a test-only Debian fixture with KVM, a 384 MiB guest and a
+640 MiB container limit; an earlier 256 MiB guest failed to load its
+initramfs. That device reported undervoltage and less than 1 GiB RAM. During
+one power-off, the guest kernel logged a virtio-GPU queue warning before
+powering down; its cause is
+unconfirmed. This test does not validate the current graphics mode, the stock
+App's 1024 MiB guest default, any listed ARM64 device type, other guests, or
+backup/restore on ARM64 hardware. Use a properly powered device with
 sufficient resources. ARM64 requires a UEFI-bootable guest, compatible KVM/vGIC
 and suitable firmware. A board-specific image is not necessarily a QEMU `virt`
 guest. Verify the exact balenaOS version, board and available memory before
@@ -597,8 +611,9 @@ past its 20-minute start period until the guest is ready. The existing shutdown
 deadline remains 300 seconds. Unsupported guest powerdown or missed deadlines
 are reported as failures; forced cleanup can require disk recovery. Test
 shutdown and restore before storing valuable data. Debian 13/amd64 and
-Debian 13/arm64 fixtures passed that lifecycle under TCG on an AMD64 runner;
-other images and target devices still require their own acceptance.
+Debian 13/arm64 fixtures previously passed that lifecycle under TCG on an
+AMD64 runner; other images and target devices still require their own
+acceptance.
 
 The default Compose file still maps `/dev/kvm` for native operation. On an
 AMD64 host without that device, an explicitly TCG-only deployment must remove
@@ -625,8 +640,9 @@ The potential distinction is AnyVM's guest catalog and image workflow:
 this adapter launches an operator-supplied, verified qcow2 for supported
 non-balena guest OSes (for example FreeBSD or Linux), while balenaVirt is
 focused on balenaOS virtual devices. The adapter currently runs one guest,
-does not inject balena credentials into it, and has limited hardware evidence
-from one generic AMD64 device and one Raspberry Pi 3 ARM64 test fixture.
+does not inject balena credentials into it, and has limited earlier-version
+hardware evidence from one generic AMD64 device and one Raspberry Pi 3 ARM64
+test fixture.
 Image builds and CI alone are not proof of KVM or board support.
 
 Position this as a complementary cross-OS backend, ideally integrated with
@@ -697,10 +713,12 @@ GitHub runners, not on balena devices. The x86 check also simulates the
 LiberNT nested AMD Hyper-V fallback and verifies that the adapter rejects an
 unrequested TCG fallback, and checks the explicit AMD64-host TCG catalog
 without booting guests.
-The TCG check starts each guest-architecture emulator with `-S`, verifies its
-paused state over the private QMP socket, then exits it cleanly. This checks
-the pinned executable, machine/CPU options and firmware wiring, not guest
-boot, HTTP readiness, powerdown or restore.
+The TCG check starts each guest-architecture emulator with `-S`, checks the
+device tree for virtio graphics and verifies its paused state over the private
+QMP socket, then exits it cleanly. The ARM64 image also runs a paused-emulator
+smoke check; ARM64-host TCG is not an adapter deployment option. These checks
+cover the pinned executable, machine/CPU options and firmware wiring, not
+guest boot, HTTP readiness, powerdown or restore.
 The fixture also probes every allowed explicit CPU/NIC/disk value, guest IPv6,
 TCP/UDP forward construction and diagnostics. New option combinations have
 paused-emulator/command evidence only; they are not hardware or guest-service
@@ -715,7 +733,8 @@ readiness and `/hello` responses, clean powerdown, restart, and a stopped-volume
 backup restored into a separate volume. Both guests use explicit TCG on the
 AMD64 runner; this does not prove KVM or physical ARM64 support.
 
-In [this run](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/47592469339),
+Before the graphics change, in
+[this run](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/47592469339),
 both fixtures passed the complete lifecycle. An
 [earlier run](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/47588113533)
 timed out during ARM64 shutdown; a locally reproduced power-button readiness

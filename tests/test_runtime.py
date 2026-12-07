@@ -120,6 +120,50 @@ class RuntimeContract(unittest.TestCase):
         self.assertEqual(command[command.index("-netdev") + 1],
                          "user,id=net0,ipv6=off,hostfwd=tcp:127.0.0.1:18080-:8080")
 
+    def test_virtio_graphics_are_replaced_without_changing_other_devices(self):
+        x86 = upstream_arguments() + [
+            "-vga", "virtio", "-global", "virtio-vga.xres=1280",
+            "-global", "virtio-vga.yres=800", "-device", "virtio-net-pci,netdev=net0",
+        ]
+        command = runtime.normalize_qemu(x86, {})
+        self.assertEqual(command[command.index("-vga") + 1], "std")
+        self.assertIn("VGA.xres=1280", command)
+        self.assertIn("VGA.yres=800", command)
+        self.assertIn("virtio-net-pci,netdev=net0", command)
+        self.assertFalse(any("virtio-vga" in arg for arg in command))
+
+        arm = upstream_arguments()
+        arm[arm.index("-machine") + 1] = "virt,accel=tcg,gic-version=3"
+        arm[arm.index("-cpu") + 1] = "max"
+        arm += ["-device", "virtio-gpu-pci", "-global", "virtio-gpu-pci.xres=1280",
+                "-global", "virtio-gpu-pci.yres=800"]
+        command = runtime.normalize_qemu(arm, {"ANYVM_ACCELERATION": "tcg"}, arch="aarch64")
+        self.assertIn("ramfb", command)
+        self.assertFalse(any("virtio-gpu" in arg for arg in command))
+
+        existing = upstream_arguments() + ["-vga", "std", "-global", "VGA.xres=1280"]
+        self.assertIn("VGA.xres=1280", runtime.normalize_qemu(existing, {}))
+        arm[-5] = "ramfb"
+        self.assertIn("ramfb", runtime.normalize_qemu(
+            arm, {"ANYVM_ACCELERATION": "tcg"}, arch="aarch64"))
+
+    def test_unexpected_virtio_graphics_fail_closed(self):
+        for graphics in (
+            ["-vga", "virtio,unexpected"],
+            ["-device", "virtio-vga"],
+            ["-device", "driver=virtio-gpu-device"],
+            ["-global", "virtio-vga.unexpected=1"],
+            ["-vga"],
+        ):
+            with self.subTest(graphics=graphics), self.assertRaises(ValueError):
+                runtime.normalize_qemu(upstream_arguments() + graphics, {})
+        arm = upstream_arguments()
+        arm[arm.index("-machine") + 1] = "virt,accel=tcg,gic-version=3"
+        with self.assertRaisesRegex(ValueError, "virtio graphics device"):
+            runtime.normalize_qemu(
+                arm + ["-device", "virtio-gpu-pci,unexpected=on"],
+                {"ANYVM_ACCELERATION": "tcg"}, arch="aarch64")
+
     def test_validated_virtual_device_options_and_diagnostics(self):
         cfg = runtime.config(settings(
             ANYVM_ACCELERATION="tcg", ANYVM_CPU_TYPE="qemu64",

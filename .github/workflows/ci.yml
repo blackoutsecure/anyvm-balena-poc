@@ -35,6 +35,17 @@ jobs:
           sed "s/%%BALENA_ARCH%%/$BALENA_ARCH/g" Dockerfile.anyvm.template > /tmp/anyvm.Dockerfile
           docker build -f /tmp/anyvm.Dockerfile -t anyvm-balena:contract .
           test "$(docker image inspect -f '{{.Architecture}}' anyvm-balena:contract)" = "$IMAGE_ARCH"
+      - name: Check the fixed APT packages
+        run: |
+          docker run --rm -i --network none --entrypoint /bin/sh \
+            anyvm-balena:contract -eu <<'SH'
+          for package in apt libapt-pkg6.0t64; do
+            version=$(dpkg-query -W --showformat='${Version}' "$package")
+            dpkg --compare-versions "$version" ge 2.8.4ubuntu0.1
+          done
+          grep -q '^URIs: https://' /etc/apt/sources.list.d/ubuntu.sources
+          ! grep -q '^URIs: .*http://' /etc/apt/sources.list.d/ubuntu.sources
+          SH
       - run: |
           docker run --rm -i --network none --entrypoint python3 \
             anyvm-balena:contract - < tests/upstream_contract.py
