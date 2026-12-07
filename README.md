@@ -32,9 +32,11 @@ a completed review or endorsement is not implied.
 
 > **Compatibility:** The graphics change can affect existing guest images.
 > Existing profiles reuse their volumes with the new virtual graphics. Back up
-> the entire volume and validate a copy before upgrading. Existing hardware
-> tests predate this change; the new graphics mode has not been revalidated
-> on those devices.
+> the entire volume and validate a copy before upgrading. With version 0.1.5,
+> a disposable Debian/amd64 fixture passed on one generic-amd64 device with
+> KVM. FreeBSD/amd64 and Raspberry Pi 3 ARM64 results predate the change;
+> other guests and hardware, including ARM64 with the changed graphics, still
+> need validation.
 
 [![Deploy with balena](https://www.balena.io/deploy.svg)](https://dashboard.balena-cloud.com/deploy?repoUrl=https%3A%2F%2Fgithub.com%2Fblackoutsecure%2Fanyvm-balena-poc)
 
@@ -45,8 +47,9 @@ they do not install or include a guest. The ARM64 link requests Generic AARCH64
 as the default device type; verify the selection and use a separate ARM64 fleet.
 Review the instructions below before deploying. The service remains disabled
 until configured. ARM64 remains experimental; one Raspberry Pi 3 KVM sample
-was tested before the graphics change, but the listed ARM64 device types and
-the new graphics mode have not been tested on hardware.
+was tested before the graphics change. The updated graphics have only been
+tested with a disposable Debian/amd64 guest on one generic-amd64 device; the
+listed ARM64 device types remain unvalidated.
 
 ## Marketplace assets
 
@@ -77,14 +80,25 @@ in the same directory as the SVG.
 
 ## What works today
 
+Marketplace version 0.1.6 refreshes the documentation and listing evidence;
+the runtime behavior remains the version 0.1.5 implementation.
+
 Before version 0.1.5 changed graphics, one pre-provisioned FreeBSD/amd64 guest
 booted and persisted through three service restarts on one disposable
 generic-amd64 balena device. On the same device, a disposable Debian 13/amd64
 fixture served the bundled hello-world example and reported a clean stop
 across a service restart. On one Raspberry Pi 3 64-bit device, a separately
 configured Debian 13/arm64 fixture also served hello-world and restarted after
-a clean stop. These device tests used KVM and do not validate the current
-graphics mode. With version 0.1.5, Debian 13/amd64 and Debian 13/arm64 fixtures
+a clean stop. These earlier device tests used KVM.
+
+After the graphics change in version 0.1.5, a disposable Debian 13/amd64 guest
+booted, served hello-world, and restarted cleanly with KVM on one
+generic-amd64 device. The guarded test used non-final
+[sample release 4563643](https://dashboard.balena-cloud.com/apps/2434042/releases/4563643),
+temporarily pinned only that device, then confirmed its original release and
+pin were restored. This validates the current graphics for that guest/device
+pair only; it does not revalidate FreeBSD, ARM64, or other combinations.
+Debian 13/amd64 and Debian 13/arm64 fixtures
 [passed](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/47884610228)
 boot, readiness, clean shutdown, restart and isolated restore under TCG on an
 AMD64 runner. Other guest/device combinations remain unvalidated. The runtime
@@ -133,9 +147,9 @@ golden image, but is unnecessary on each device and is not automated here.
 ## Choose a target and prepare an image
 
 1. Use a disposable device with working `/dev/kvm`, sufficient storage and
-   memory, and Supervisor 14.10.11 or newer. One generic-amd64 device was
-   tested before the graphics change; the current graphics mode and other
-   listed device types have not been validated on hardware.
+   memory, and Supervisor 14.10.11 or newer. One generic-amd64 device has run
+   Debian 13 with KVM on the current graphics mode. FreeBSD on that device and
+   every other listed device type still need validation on the current mode.
    Host and guest architectures must match in the default KVM mode. The profile
    never silently falls back to TCG; see
    [explicit emulation](#explicit-experimental-emulation) for the separately
@@ -194,12 +208,13 @@ The table covers every selector in the pinned
 the upstream QEMU command construction passed an isolated interception test
 with a simulated ordinary host;
 it does **not** mean that OS booted, is functional or is vendor-supported on
-balena. Only the FreeBSD/amd64 guest and the Debian 13 fixtures described above
-have booted on balena devices, using earlier graphics. The current graphics
-mode requires hardware revalidation. The separate guest workflow tests Debian
-fixtures under TCG on an AMD64 runner, not on ARM64 hardware. Other combinations
-require guest and device acceptance. Even upstream-listed architectures may
-differ by release; verify the particular image independently.
+balena. FreeBSD/amd64 and Debian 13/amd64 and Debian 13/arm64 fixtures have
+booted on balena devices. Only the Debian/amd64 fixture has been tested with
+the current graphics mode on hardware; FreeBSD and ARM64 device results used
+earlier graphics. The separate guest workflow tests Debian fixtures under TCG
+on an AMD64 runner, not on ARM64 hardware. Other combinations require guest
+and device acceptance. Even upstream-listed architectures may differ by
+release; verify the particular image independently.
 
 | `ANYVM_OS` | Readiness `guest_os` | Mapped native guest architectures | Notes |
 | --- | --- | --- | --- |
@@ -219,7 +234,7 @@ differ by release; verify the particular image independently.
 | `tribblix` | `Tribblix` | x86_64 | Experimental |
 | `haiku` | `Haiku` | x86_64 | No graphical console |
 | `ubuntu` | `Ubuntu` | x86_64, aarch64 | Experimental |
-| `debian` | `Debian` | x86_64, aarch64 | AMD64 and ARM64 device fixtures tested with earlier graphics; TCG lifecycle tested on an AMD64 runner |
+| `debian` | `Debian` | x86_64, aarch64 | AMD64 fixture tested with current graphics on one device; ARM64 fixture used earlier graphics; both passed TCG lifecycle on an AMD64 runner |
 | `rockylinux` | `Rocky Linux` | x86_64, aarch64 | Experimental |
 | `almalinux` | `AlmaLinux` | x86_64, aarch64 | Experimental |
 | `openeuler` | `openEuler` | x86_64, aarch64 | Experimental |
@@ -305,12 +320,14 @@ or downloaded QEMU/firmware merely because an upstream guest supports them.
   guest patching, backup, Supervisor API access, automatic injection of balena
   variables into a guest, or automatic update/reboot lock is implemented.
   Secrets and guest configuration must be provisioned by the operator.
-* **Device compatibility and images:** an earlier version ran on one
-  generic-amd64 device and a separate test-only Raspberry Pi 3 sample, which
-  is not listed in the App. The new graphics mode and other selectable device
-  types have not been validated on hardware. Neither listed nor other boards
-  should be assumed compatible. A supplied image must satisfy the stated
-  image, architecture, networking, readiness and shutdown contracts.
+* **Device compatibility and images:** version 0.1.5's graphics were tested
+  with one disposable Debian/amd64 guest on one generic-amd64 device. Earlier
+  versions ran FreeBSD/amd64 on that device and a separate test-only Debian
+  ARM64 sample on a Raspberry Pi 3, which is not listed in the App. Current
+  graphics on ARM64, other selectable device types, and other guest/device
+  pairs remain unvalidated. Neither listed nor other boards should be assumed
+  compatible. A supplied image must satisfy the stated image, architecture,
+  networking, readiness and shutdown contracts.
 
 ## Build and deploy privately
 
@@ -512,7 +529,7 @@ experimental candidates:
 
 | balena device type | Host architecture | Hardware status |
 | --- | --- | --- |
-| `generic-amd64` (Generic x86_64 GPT, default) | `amd64` | One device tested with KVM before the graphics change |
+| `generic-amd64` (Generic x86_64 GPT, default) | `amd64` | One device tested with KVM before and after the graphics change; current-mode test used disposable Debian 13/amd64 |
 | `genericx86-64-ext` (Generic x86_64 legacy MBR), `intel-nuc` | `amd64` | Not tested on these device types |
 | `generic-aarch64`, `raspberrypi4-64`, `jetson-tx2` | `aarch64` | Not tested on these device types |
 
@@ -793,9 +810,12 @@ directly in GitHub's secret settings, never in chat or workflow inputs.
 
 The draft-only path was exercised on 2026-12-07 against the AMD64 POC fleet:
 [release 4563638](https://dashboard.balena-cloud.com/apps/2434042/releases/4563638)
-was built successfully with a checksum-pinned Debian 13 guest fixture. It is
-non-final and no device was selected or updated, so this validates image
-preparation and the balenaCloud build path, not guest boot on a balena device.
+was built successfully with a checksum-pinned Debian 13 guest fixture and no
+device changes. A subsequent guarded device test used
+[release 4563643](https://dashboard.balena-cloud.com/apps/2434042/releases/4563643):
+the guest passed readiness and a clean service restart under KVM, and the
+workflow restored the device's original pinned release. Neither draft was
+finalized or deployed fleet-wide.
 
 Select a fleet and keep **draft-only** to build a non-final release without
 changing any device. **test-device** additionally requires a full device UUID
