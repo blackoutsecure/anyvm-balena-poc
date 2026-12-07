@@ -511,9 +511,11 @@ an existing AMD64 App release into ARM64.
 ARM64 remains **experimental**. One Raspberry Pi 3 64-bit device ran a
 test-only Debian fixture with KVM, a 384 MiB guest and a 640 MiB container
 limit; an earlier 256 MiB guest failed to load its initramfs. That device
-reported undervoltage and less than 1 GiB RAM. This test does not validate the
-stock App's 1024 MiB guest default, any listed ARM64 device type, other guests,
-or backup/restore on ARM64 hardware. Use a properly powered device with
+reported undervoltage and less than 1 GiB RAM. During one power-off, the guest
+kernel logged a virtio-GPU queue warning before powering down; its cause is
+unconfirmed. This test does not validate the stock App's 1024 MiB guest
+default, any listed ARM64 device type, other guests, or backup/restore on
+ARM64 hardware. Use a properly powered device with
 sufficient resources. ARM64 requires a UEFI-bootable guest, compatible KVM/vGIC
 and suitable firmware. A board-specific image is not necessarily a QEMU `virt`
 guest. Verify the exact balenaOS version, board and available memory before
@@ -689,15 +691,16 @@ The fixture is test-only: SSH is masked, the root password is locked, networking
 and ports are confined to the container, and a unique volume is used for each
 run. Its observer checks readiness, `/hello` and persistent guest state, and
 waits for nonblocking log output to become writable rather than losing the
-observer to log backpressure. The runtime's separate health check verifies
-only the readiness response. The fixture withholds readiness until Debian's
-login manager is watching its ACPI power-button inputs, avoiding shutdown
-requests before the handler is ready. Other guests must establish their own
-powerdown readiness. A temporary self-signed localhost certificate exercises
-the normal HTTPS image-verification path; its private key is not a production
-credential. The test-only guest preparation container uses `guestfish`, a Linux
-kernel, Python and QEMU utilities; none are new dependencies of the production
-adapter.
+observer to log backpressure. A permanently blocked log sink stalls observation,
+so a runner waiting for a marker will time out. The runtime's separate health
+check verifies only the readiness response. The fixture withholds readiness
+until Debian's login manager is watching its ACPI power-button inputs, avoiding
+shutdown requests before the handler is ready. Other guests must establish
+their own powerdown readiness. A temporary self-signed localhost certificate
+exercises the normal HTTPS image-verification path; its private key is not a
+production credential. The test-only guest preparation container uses
+`guestfish`, a Linux kernel, Python and QEMU utilities; none are new
+dependencies of the production adapter.
 The runner also needs Docker Compose, Python 3 and OpenSSL. The fleet workflow
 downloads balena CLI 25.2.46 over HTTPS and verifies its pinned SHA-256.
 
