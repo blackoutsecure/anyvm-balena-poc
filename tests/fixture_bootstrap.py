@@ -5,8 +5,10 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import select
 import shutil
 import ssl
+import sys
 import threading
 import time
 import urllib.error
@@ -14,6 +16,20 @@ import urllib.request
 
 
 FIXTURE = Path("/opt/anyvm-acceptance")
+
+
+def log(message):
+    data = (message + "\n").encode("utf-8")
+    fd = sys.stdout.fileno()
+    while data:
+        try:
+            written = os.write(fd, data)
+        except BlockingIOError:
+            select.select([], [fd], [])
+            continue
+        if not written:
+            raise OSError("sample log write returned no bytes")
+        data = data[written:]
 
 
 class ImageHandler(BaseHTTPRequestHandler):
@@ -57,14 +73,14 @@ def observe():
                       "boot": state["boot"], "previous_clean": state.get("previous_clean")}
             now = time.monotonic()
             if marker != last or now - last_published >= 30:
-                print("SAMPLE_ACCEPTANCE " + json.dumps(marker, sort_keys=True), flush=True)
+                log("SAMPLE_ACCEPTANCE " + json.dumps(marker, sort_keys=True))
                 last = marker
                 last_published = now
             last_error = None
         except (OSError, ValueError, urllib.error.URLError) as error:
             detail = f"{type(error).__name__}: {error}"
             if detail != last_error:
-                print("SAMPLE_PROBE waiting: " + detail, flush=True)
+                log("SAMPLE_PROBE waiting: " + detail)
                 last_error = detail
         time.sleep(5)
 

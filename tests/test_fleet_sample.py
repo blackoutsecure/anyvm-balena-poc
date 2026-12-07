@@ -1,12 +1,16 @@
+import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
 import balena_sample
+import fixture_bootstrap
 import local_acceptance
 import sample_context
 
@@ -96,6 +100,97 @@ class FleetSample(unittest.TestCase):
                 '[Logs] [anyvm-sample] login: SAMPLE_ACCEPTANCE {"run":"newrun12","boot":1,"previous_clean":null}\n')
         self.assertIsNone(local_acceptance.marker(logs, "newrun12", 2))
         self.assertEqual(local_acceptance.marker(logs, "newrun12", 1)["previous_clean"], None)
+
+    def test_observer_survives_nonblocking_log_backpressure(self):
+        class StopObservation(Exception):
+            pass
+
+        class Opener:
+            def __init__(self):
+                self.responses = iter((
+                    b'{"status":"ready","guest_os":"Debian","architecture":"arm64"}',
+                    b"Hello from AnyVM on balena!\n",
+                    b'{"boot":2,"previous_clean":true}',
+                ))
+
+            def open(self, *_args, **_kwargs):
+                return io.BytesIO(next(self.responses))
+
+        read_fd, write_fd = os.pipe()
+        errors = []
+
+        class Output:
+            def fileno(self):
+                return write_fd
+
+            def write(self, text):
+                return os.write(write_fd, text.encode())
+
+            def flush(self):
+                pass
+
+        def observe():
+            try:
+                fixture_bootstrap.observe()
+            except StopObservation:
+                pass
+            except Exception as error:
+                errors.append(error)
+
+        try:
+            os.set_blocking(write_fd, False)
+            try:
+                while True:
+                    os.write(write_fd, b"x" * 4096)
+            except BlockingIOError:
+                pass
+            with patch.dict(os.environ, {"SAMPLE_ARCHITECTURE": "arm64", "SAMPLE_RUN_ID": "testrun12"}):
+                with patch.object(fixture_bootstrap.urllib.request, "build_opener", return_value=Opener()):
+                    with patch.object(fixture_bootstrap.time, "sleep", side_effect=StopObservation):
+                        with patch.object(sys, "stdout", Output()):
+                            worker = threading.Thread(target=observe, daemon=True)
+                            worker.start()
+                            threading.Event().wait(0.1)
+                            os.read(read_fd, 4096)
+                            worker.join(timeout=3)
+            self.assertFalse(worker.is_alive(), "observer did not recover when the log pipe drained")
+            self.assertEqual(errors, [])
+            os.set_blocking(read_fd, False)
+            output = bytearray()
+            while True:
+                try:
+                    output.extend(os.read(read_fd, 65536))
+                except BlockingIOError:
+                    break
+            self.assertIn(b'SAMPLE_ACCEPTANCE {"architecture": "arm64"', output)
+        finally:
+            os.close(read_fd)
+            os.close(write_fd)
+
+    def test_log_preserves_partial_writes(self):
+        class Output:
+            def fileno(self):
+                return 42
+
+        output = bytearray()
+        writes = 0
+
+        def write(fd, data):
+            nonlocal writes
+            self.assertEqual(fd, 42)
+            writes += 1
+            if writes == 2:
+                raise BlockingIOError()
+            count = 2 if writes == 1 else len(data)
+            output.extend(data[:count])
+            return count
+
+        with patch.object(sys, "stdout", Output()):
+            with patch.object(fixture_bootstrap.os, "write", side_effect=write):
+                with patch.object(fixture_bootstrap.select, "select") as wait:
+                    fixture_bootstrap.log("hello")
+        self.assertEqual(output, b"hello\n")
+        wait.assert_called_once_with([], [42], [])
 
     def test_local_failure_logs_include_runtime_stderr(self):
         result = subprocess.CompletedProcess(
