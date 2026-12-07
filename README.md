@@ -791,6 +791,12 @@ API key with access to the chosen fleet, and to the chosen device if testing
 one, as the GitHub Actions repository secret `BALENA_API_TOKEN`. Enter the key
 directly in GitHub's secret settings, never in chat or workflow inputs.
 
+The draft-only path was exercised on 2026-12-07 against the AMD64 POC fleet:
+[release 4563638](https://dashboard.balena-cloud.com/apps/2434042/releases/4563638)
+was built successfully with a checksum-pinned Debian 13 guest fixture. It is
+non-final and no device was selected or updated, so this validates image
+preparation and the balenaCloud build path, not guest boot on a balena device.
+
 Select a fleet and keep **draft-only** to build a non-final release without
 changing any device. **test-device** additionally requires a full device UUID
 and temporarily replaces that device's workload. It checks fleet membership,
