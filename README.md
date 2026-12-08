@@ -51,6 +51,14 @@ was tested before the graphics change. The updated graphics have only been
 tested with a disposable Debian/amd64 guest on one generic-amd64 device; the
 listed ARM64 device types remain unvalidated.
 
+## How it works
+
+![AnyVM on balena process: deploy the disabled app, supply a verified guest image, then boot and check readiness on the device.](assets/anyvm-balena-process.svg)
+
+See [image-based operation](#image-based-operation-no-guest-os-installation)
+for the guest and storage requirements, or
+[build and deploy privately](#build-and-deploy-privately) for the setup steps.
+
 ## Marketplace assets
 
 The AI-generated community-preview icon is not an official AnyVM or balena

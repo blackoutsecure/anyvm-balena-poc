@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="456" viewBox="0 0 1120 456" role="img" aria-labelledby="title desc">
+  <title id="title">How AnyVM runs a guest on balena</title>
+  <desc id="desc">balenaCloud deploys the disabled-by-default AnyVM container to a balenaOS device. An operator supplies a preinstalled qcow2 image and enables the service. The adapter verifies the image, preserves it as a read-only base, and uses a persistent overlay for guest writes. AnyVM launches QEMU with KVM by default. The guest reports readiness over private HTTP; stop it cleanly before backing up the entire data volume. This is a community preview for disposable test devices only.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1">
+      <stop stop-color="#151f2e"/>
+      <stop offset="1" stop-color="#090d15"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m1 1 8 4-8 4" fill="none" stroke="#5eead4" stroke-width="1.5"/>
+    </marker>
+  </defs>
+  <rect width="1120" height="456" rx="24" fill="url(#background)"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <rect x="36" y="31" width="5" height="19" rx="2" fill="#5eead4"/>
+    <text x="53" y="46" fill="#5eead4" font-size="14" letter-spacing="2" font-weight="700">BLACKOUT SECURE  /  COMMUNITY PREVIEW</text>
+    <text x="36" y="99" fill="#f8fafc" font-size="42" font-weight="700">How AnyVM runs a guest on balena</text>
+    <text x="36" y="130" fill="#cbd5e1" font-size="18">balena delivers the container. You supply the guest. AnyVM launches it on the device.</text>
+    <g fill="#162132" stroke="#34465b">
+      <rect x="36" y="158" width="324" height="190" rx="16"/>
+      <rect x="398" y="158" width="324" height="190" rx="16"/>
+      <rect x="760" y="158" width="324" height="190" rx="16"/>
+    </g>
+    <path d="M367 252h24" stroke="#5eead4" stroke-width="2" marker-end="url(#arrow)"/>
+    <path d="M729 252h24" stroke="#5eead4" stroke-width="2" marker-end="url(#arrow)"/>
+    <g font-size="13" letter-spacing="1.7" font-weight="700" fill="#5eead4">
+      <text x="58" y="192">01  /  BALENACLOUD</text>
+      <text x="420" y="192">02  /  OPERATOR</text>
+      <text x="782" y="192">03  /  BALENAOS DEVICE</text>
+    </g>
+    <g font-size="25" font-weight="700" fill="#f8fafc">
+      <text x="58" y="230">Deploy the app</text>
+      <text x="420" y="230">Supply a guest</text>
+      <text x="782" y="230">Boot with AnyVM</text>
+    </g>
+    <g font-size="16" fill="#e2e8f0">
+      <text x="58" y="266">
+        <tspan x="58">Build for the selected fleet.</tspan>
+        <tspan x="58" dy="25">Deliver the AnyVM container.</tspan>
+        <tspan x="58" dy="25">VM off by default; no guest bundled.</tspan>
+      </text>
+      <text x="420" y="266">
+        <tspan x="420">Provide a preinstalled qcow2.</tspan>
+        <tspan x="420" dy="25">Set its HTTPS URL, SHA-512, and size.</tspan>
+        <tspan x="420" dy="25">Configure readiness, then opt in.</tspan>
+      </text>
+      <text x="782" y="266">
+        <tspan x="782">Verify base; write to persistent overlay.</tspan>
+        <tspan x="782" dy="25">Launch QEMU with KVM by default.</tspan>
+        <tspan x="782" dy="25">Check readiness over private HTTP.</tspan>
+      </text>
+    </g>
+    <path d="M36 370h1048" stroke="#34465b"/>
+    <text x="36" y="400" fill="#cbd5e1" font-size="16">Stop the guest cleanly before backing up the entire anyvm-data volume.</text>
+    <text x="36" y="426" fill="#fcd39a" font-size="16">Disposable test devices only. Not a production security boundary.</text>
+  </g>
+</svg>
