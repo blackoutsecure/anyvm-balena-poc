@@ -59,6 +59,15 @@ See [image-based operation](#image-based-operation-no-guest-os-installation)
 for the guest and storage requirements, or
 [build and deploy privately](#build-and-deploy-privately) for the setup steps.
 
+## Architecture
+
+![AnyVM on balena architecture: balenaCloud deploys the disabled-by-default container; the operator supplies a reviewed guest image; the adapter runs AnyVM and QEMU with persistent storage and KVM on the device.](assets/anyvm-balena-architecture.svg)
+
+The adapter verifies the operator-supplied image and manages its persistent
+overlay, guest-reported readiness, and private QMP shutdown. KVM is the default;
+bounded TCG emulation is an explicit experimental option. The diagram does not
+imply that balena variables or arbitrary hardware are passed into the guest.
+
 ## Marketplace assets
 
 The AI-generated community-preview icon is not an official AnyVM or balena

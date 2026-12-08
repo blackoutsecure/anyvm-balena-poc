@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1070" viewBox="0 0 1500 1070" role="img" aria-labelledby="title description">
+  <title id="title">AnyVM on balena community preview architecture</title>
+  <desc id="description">balenaCloud builds and deploys an AnyVM service to a balenaOS device. The operator provides configuration and an HTTPS URL for a reviewed preinstalled qcow2 image, with its SHA-512 and exact size. The adapter verifies the base and stores it with a persistent copy-on-write overlay in the anyvm-data volume. Inside the container, the adapter runs the pinned AnyVM launcher and QEMU guest, monitors guest-provided HTTP readiness on loopback, and uses a private QMP socket for shutdown. QEMU uses the mapped KVM device by default. The guest is not bundled and the service is disabled by default. This is an experimental preview, not a production security boundary.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1">
+      <stop stop-color="#151f2e"/>
+      <stop offset="1" stop-color="#090d15"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="m1 1 8 4-8 4" fill="none" stroke="#5eead4" stroke-width="1.5"/>
+    </marker>
+  </defs>
+  <rect width="1500" height="1070" rx="24" fill="url(#background)"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <rect x="50" y="35" width="5" height="20" rx="2" fill="#5eead4"/>
+    <text x="68" y="51" fill="#5eead4" font-size="15" font-weight="700" letter-spacing="2">BLACKOUT SECURE  /  COMMUNITY PREVIEW</text>
+    <text x="50" y="105" fill="#f8fafc" font-size="44" font-weight="700">AnyVM on balena: architecture</text>
+    <text x="50" y="135" fill="#cbd5e1" font-size="18">Container delivery, verified guest storage, and virtual-machine runtime on a balenaOS device</text>
+
+    <g fill="#162132" stroke="#34465b">
+      <rect x="50" y="165" width="420" height="140" rx="16"/>
+      <rect x="510" y="165" width="440" height="140" rx="16"/>
+      <rect x="990" y="165" width="460" height="140" rx="16"/>
+    </g>
+    <g fill="#5eead4" font-size="14" font-weight="700" letter-spacing="1.5">
+      <text x="75" y="196">BALENACLOUD</text>
+      <text x="535" y="196">OPERATOR</text>
+      <text x="1015" y="196">OPERATOR-REVIEWED IMAGE</text>
+    </g>
+    <g fill="#f8fafc" font-size="24" font-weight="700">
+      <text x="75" y="232">Build and deploy the app</text>
+      <text x="535" y="232">Configure and opt in</text>
+      <text x="1015" y="232">Preinstalled qcow2 over HTTPS</text>
+    </g>
+    <g fill="#cbd5e1" font-size="17">
+      <text x="75" y="266">Fleet release and service variables</text>
+      <text x="535" y="266">URL, SHA-512, size, guest and readiness</text>
+      <text x="1015" y="266">No guest image or credentials bundled</text>
+    </g>
+
+    <rect x="50" y="355" width="1400" height="620" rx="22" fill="#101a29" stroke="#53687d" stroke-width="2"/>
+    <text x="80" y="390" fill="#f8fafc" font-size="22" font-weight="700">balenaOS device</text>
+    <text x="1390" y="390" text-anchor="end" fill="#a5b4c6" font-size="16">Disposable test device</text>
+
+    <rect x="80" y="420" width="870" height="420" rx="16" fill="#18263a" stroke="#507087"/>
+    <text x="110" y="455" fill="#5eead4" font-size="15" font-weight="700" letter-spacing="1.3">ANYVM SERVICE CONTAINER  /  DISABLED BY DEFAULT</text>
+
+    <rect x="110" y="485" width="335" height="178" rx="14" fill="#111d2d" stroke="#4a6378"/>
+    <text x="132" y="521" fill="#f8fafc" font-size="23" font-weight="700">balena adapter</text>
+    <g fill="#cbd5e1" font-size="17">
+      <text x="132" y="553">Validate config and guest image</text>
+      <text x="132" y="580">Supervise launch and readiness</text>
+      <text x="132" y="607">Private QMP shutdown socket</text>
+      <text x="132" y="634">Logs and container health</text>
+    </g>
+
+    <rect x="510" y="485" width="410" height="245" rx="14" fill="#111d2d" stroke="#4a6378"/>
+    <text x="532" y="521" fill="#f8fafc" font-size="23" font-weight="700">AnyVM v0.7.8 + QEMU</text>
+    <text x="532" y="550" fill="#cbd5e1" font-size="17">Pinned launcher and virtual devices</text>
+    <rect x="532" y="574" width="366" height="128" rx="10" fill="#20354a" stroke="#547b8a"/>
+    <text x="552" y="605" fill="#f8fafc" font-size="21" font-weight="700">Operator-supplied guest OS</text>
+    <text x="552" y="633" fill="#cbd5e1" font-size="16">Preconfigured readiness and shutdown</text>
+    <text x="552" y="659" fill="#cbd5e1" font-size="16">User-mode networking; no host ports</text>
+    <text x="552" y="685" fill="#cbd5e1" font-size="16">Application forwarding is opt-in</text>
+
+    <path d="M445 535h58" stroke="#5eead4" stroke-width="2.5" marker-end="url(#arrow)"/>
+    <path d="M510 680h-65" stroke="#5eead4" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+    <text x="110" y="706" fill="#9ad7d0" font-size="16">Guest HTTP readiness via container loopback</text>
+    <text x="110" y="733" fill="#a5b4c6" font-size="16">Readiness is guest-reported, not authenticated health.</text>
+    <text x="110" y="795" fill="#cbd5e1" font-size="16">Read-only root  •  dropped capabilities  •  no privileged mode or host network</text>
+
+    <rect x="1000" y="420" width="420" height="264" rx="16" fill="#18263a" stroke="#507087"/>
+    <text x="1025" y="455" fill="#5eead4" font-size="15" font-weight="700" letter-spacing="1.3">PERSISTENT VOLUME  /  ANYVM-DATA</text>
+    <rect x="1025" y="480" width="370" height="65" rx="10" fill="#111d2d" stroke="#4a6378"/>
+    <text x="1045" y="507" fill="#f8fafc" font-size="18" font-weight="700">Verified qcow2 base</text>
+    <text x="1045" y="530" fill="#cbd5e1" font-size="15">SHA-512 and exact size checked</text>
+    <rect x="1025" y="560" width="370" height="65" rx="10" fill="#111d2d" stroke="#4a6378"/>
+    <text x="1045" y="587" fill="#f8fafc" font-size="18" font-weight="700">Copy-on-write overlay</text>
+    <text x="1045" y="610" fill="#cbd5e1" font-size="15">Persistent guest writes</text>
+    <text x="1025" y="657" fill="#cbd5e1" font-size="16">Stop guest; back up the entire volume.</text>
+
+    <rect x="1000" y="720" width="420" height="120" rx="16" fill="#18263a" stroke="#507087"/>
+    <text x="1025" y="755" fill="#5eead4" font-size="15" font-weight="700" letter-spacing="1.3">DEVICE HARDWARE</text>
+    <text x="1025" y="786" fill="#f8fafc" font-size="21" font-weight="700">/dev/kvm mapped to container</text>
+    <text x="1025" y="813" fill="#cbd5e1" font-size="16">KVM by default; no silent TCG fallback</text>
+
+    <path d="M260 305v108" stroke="#5eead4" stroke-width="2.5" marker-end="url(#arrow)"/>
+    <path d="M730 305v108" stroke="#5eead4" stroke-width="2.5" marker-end="url(#arrow)"/>
+    <path d="M1220 305v108" stroke="#5eead4" stroke-width="2.5" marker-end="url(#arrow)"/>
+    <path d="M950 587h43" stroke="#5eead4" stroke-width="2.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <path d="M950 770h43" stroke="#5eead4" stroke-width="2.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <text x="80" y="896" fill="#fcd39a" font-size="18" font-weight="700">Experimental only: QEMU has an unresolved VM-escape advisory; do not use as a security boundary.</text>
+    <text x="80" y="928" fill="#cbd5e1" font-size="17">AMD64 / ARM64 builds; guest and hardware compatibility require separate validation.</text>
+    <text x="50" y="1023" fill="#9aaec0" font-size="16">Independent community proof of concept — not an official balena or AnyVM product.</text>
+  </g>
+</svg>
