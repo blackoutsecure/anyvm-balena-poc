@@ -1,0 +1,54 @@
+import re
+from pathlib import Path
+import sys
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "container"))
+from anyvm_catalog import GUESTS, VARIABLES
+
+
+def headings(markdown):
+    return {
+        re.sub(r"[^\w -]", "", text.lower()).replace(" ", "-")
+        for text in re.findall(r"^#{1,6} (.+)$", markdown, re.MULTILINE)
+    }
+
+
+class DocumentationContract(unittest.TestCase):
+    def test_readme_covers_each_supported_variable_and_guest(self):
+        readme = (ROOT / "README.md").read_text()
+        names = re.findall(r"^\| `(ANYVM_[A-Z0-9_]+)` \|", readme, re.MULTILINE)
+        self.assertEqual(len(names), len(set(names)), "duplicate variable rows")
+        self.assertEqual(set(names), set(VARIABLES))
+        guest_table = readme.split("## Supported guests\n", 1)[1].split("### What has actually passed", 1)[0]
+        selectors = {
+            name for row in guest_table.splitlines() if row.startswith("| `")
+            for name in re.findall(r"`([a-z0-9]+)`", row.split("|")[1])
+        }
+        self.assertEqual(selectors, set(GUESTS))
+
+    def test_readme_local_links_and_marketplace_anchors_resolve(self):
+        canonical = "https://github.com/blackoutsecure/anyvm-balena-poc"
+        for relative in ("README.md", "examples/hello-world/README.md",
+                         "pocs/balena-actions-runner/README.md", "labs/freebsd/README.md"):
+            path = ROOT / relative
+            content = path.read_text()
+            for target in re.findall(r"!?\[[^\]\n]*\]\(([^)\s]+)\)", content):
+                with self.subTest(path=relative, target=target):
+                    if "://" in target:
+                        continue
+                    file, _, anchor = target.partition("#")
+                    destination = (path.parent / file).resolve() if file else path
+                    self.assertTrue(destination.is_relative_to(ROOT))
+                    self.assertTrue(destination.is_file(), f"missing {destination}")
+                    if anchor:
+                        self.assertIn(anchor, headings(destination.read_text()))
+        manifest = (ROOT / "balena.yml").read_text()
+        for anchor in re.findall(re.escape(canonical) + r"#([a-z0-9-]+)", manifest):
+            self.assertIn(anchor, headings((ROOT / "README.md").read_text()))
+
+
+if __name__ == "__main__":
+    unittest.main()

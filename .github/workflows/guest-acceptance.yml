@@ -8,6 +8,8 @@ on:
       - tests/**
       - examples/hello-world/**
       - Dockerfile.anyvm.template
+      - docker-compose.yml
+      - balena.yml
       - .github/workflows/guest-acceptance.yml
   pull_request:
     paths:
@@ -16,6 +18,8 @@ on:
       - tests/**
       - examples/hello-world/**
       - Dockerfile.anyvm.template
+      - docker-compose.yml
+      - balena.yml
       - .github/workflows/guest-acceptance.yml
   workflow_dispatch:
     inputs:

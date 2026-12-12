@@ -138,9 +138,59 @@ begin
     Deployment and logo URLs require that approved source/ref to be publicly readable.
     An App pulls source from its linked repository; a displayed/pinned Hub release
     does not pin the source fetched for a new deployment.
-    #{anyvm ? "The AnyVM service is disabled by default and requires an approved, pre-provisioned #{options[:arch]} qcow2 image, size and SHA-512. No guest is bundled." : "This historical FreeBSD lab requires native x86-64 KVM and is separate from the maintained AnyVM App."}
-    #{anyvm ? "For a reviewed image use `python3 scripts/anyvm-profile.py IMAGE --url HTTPS_URL --os OS --release RELEASE --arch #{options[:arch] == "arm64" ? "aarch64" : "x86_64"}`; it prints service variables but does not upload or verify provenance." : ""}
-    #{anyvm ? "The shared catalog and `--variables --json`, `--list --json`, `--host` and `--balena-context` references work offline. The adapter uses the pinned public headless JSON interface and directly supervises QEMU. Optional seed disks require a separate read-only mount and SHA-512; no balena credentials or physical devices are automatically passed into guests." : ""}
+    #{anyvm ? <<~ANYVM : "This historical FreeBSD lab requires native x86-64 KVM and is separate from the maintained AnyVM App."}
+    ## Quick start
+
+    Bring a reviewed, installed standalone #{options[:arch]} qcow2, not an ISO,
+    compressed archive or board-specific disk. The guest must already provide
+    networking, [HTTP readiness and ACPI shutdown](#{canonical}#guest-readiness-and-shutdown).
+    No guest is bundled or automatically installed.
+
+    With Python 3 and `qemu-img` on your workstation:
+
+    ```sh
+    python3 scripts/anyvm-profile.py /path/to/guest.qcow2 \\
+      --url https://images.example.org/guest.qcow2 \\
+      --os debian --release 13 --arch #{options[:arch]} \\
+      --set ANYVM_MEMORY_MB=768 --set ANYVM_CPUS=1 > .env.anyvm
+    ```
+
+    Replace the example path/URL and select the profile matching your image.
+    The helper validates the local qcow2 and calculates its size and SHA-512.
+    It does not upload, install or verify the provenance of the image.
+    Add the printed values as service variables for `anyvm` in balenaCloud;
+    set `ANYVM_ENABLE_EXPERIMENTAL=1` last. The file is not auto-imported.
+    Use a matching Linux/KVM host with usable `/dev/kvm` and sufficient resources.
+
+    The adapter verifies the downloaded base, creates writable guest state,
+    validates AnyVM's public headless JSON command and supervises QEMU directly.
+    Look for `AnyVM guest readiness verified` in the service logs.
+    A Block consumer must supply the service's `/data` volume, tmpfs mounts,
+    device mapping, resource limits and stop grace from the exported Compose
+    contract; the image alone does not provide those settings.
+
+    ## Configure and operate
+
+    - `--list --json` lists the shared catalog; it is not a boot certification.
+    - `--variables --json` lists accepted variables. Add optional settings with
+      repeated `--set ANYVM_NAME=VALUE`; unsupported/duplicate settings fail.
+    - Persistent guest state is the default. `--state-mode temporary` creates a
+      fresh overlay and firmware on the supplied 256 MiB tmpfs each start;
+      the base cache stays on disk. Memory usage and guest writes are bounded.
+    - CPU/RAM variables do not raise Compose resource caps. Set application port
+      forwards explicitly; container loopback is the default, not LAN exposure.
+    - Seeds require a separate read-only mount and SHA-512. `--balena-context`
+      prints allowlisted local identity; it does not inject credentials or
+      arbitrary balena variables. No physical hardware is passed into guests.
+    - Stop before backing up the whole volume. Restore/test a copy at `/data`.
+      A new OS/image/profile needs a separate volume; release rollback does
+      not undo guest writes. No automatic backup or guest update is provided.
+
+    AMD64 and ARM64 Debian fixtures have lifecycle test evidence in the
+    [canonical guide](#{canonical}#what-has-actually-passed).
+    ARM64 and other catalog guests remain experimental; qualify your exact
+    device/image combination before relying on it.
+    ANYVM
     #{options[:hardware] ? "The hardware service is included but disabled. Provision a separate mTLS CA/server/client identity before enabling it; no hardware is mapped and no credential is bundled." : ""}
     Review licensing, image provenance, lifecycle, backups, resource limits and
     guest readiness before enabling a workload or changing visibility.

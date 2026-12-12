@@ -8,5 +8,8 @@ __pycache__/
 *.pem
 *.crt
 .env
+.env.*
+!.env.example
+.DS_Store
 .work/
 /labs/freebsd/artifacts/

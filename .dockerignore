@@ -1,5 +1,8 @@
 .git
 .github
+.editorconfig
+.env
+.env.*
 .work
 tests
 examples

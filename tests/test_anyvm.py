@@ -379,6 +379,12 @@ class Packaging(unittest.TestCase):
                     self.assertTrue((destination / "docker-compose.yml").is_file())
                     self.assertTrue((destination / "logo.svg").is_file())
                     if guest == "anyvm":
+                        readme = (destination / "README.md").read_text()
+                        self.assertIn("## Quick start", readme)
+                        self.assertIn("--set ANYVM_MEMORY_MB=768", readme)
+                        self.assertIn("No guest is bundled or automatically installed.", readme)
+                        self.assertIn("The file is not auto-imported.", readme)
+                        self.assertNotIn("#{", readme)
                         self.assertTrue((destination / "Dockerfile.anyvm.template").is_file())
                         self.assertTrue((destination / "scripts/anyvm-profile.py").is_file())
                         self.assertTrue((destination / "scripts/anyvm-health.py").is_file())
@@ -458,12 +464,16 @@ class Packaging(unittest.TestCase):
                 sys.executable, str(ROOT / "scripts/anyvm-profile.py"), str(base),
                 "--os", "freebsd", "--release", "15.1", "--arch", "aarch64",
                 "--url", "https://images.example.org/approved.qcow2",
+                "--set", "ANYVM_MEMORY_MB=768",
+                "--set", "ANYVM_FORWARD_PORTS=tcp:18081:8080",
             ]
             result = subprocess.run(command, capture_output=True, text=True, check=True)
             variables = dict(line.split("=", 1) for line in result.stdout.splitlines())
             self.assertEqual(variables["ANYVM_BASE_SHA512"], hashlib.sha512(base.read_bytes()).hexdigest())
             self.assertEqual(variables["ANYVM_BASE_SIZE"], str(base.stat().st_size))
             self.assertEqual(variables["ANYVM_GUEST_ARCH"], "aarch64")
+            self.assertEqual(runtime.config(variables)["memory"], 768)
+            self.assertEqual(variables["ANYVM_FORWARD_PORTS"], "tcp:18081:8080")
             subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2",
                             "-b", str(base), str(overlay)], check=True)
             command[2] = str(overlay)

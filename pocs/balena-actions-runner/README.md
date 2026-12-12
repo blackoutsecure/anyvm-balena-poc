@@ -1,8 +1,25 @@
 # balenaOS runner experiment
 
 These files preserve the optional GitHub Actions runner and hosted balenaOS
-VM experiments. They are not used by the AnyVM App, do not register a runner
-by default and are not wired to automatic repository workflows.
+VM experiments. They are not used by the AnyVM App and are not wired to
+automatic runner registration or self-hosted repository jobs.
+
+The manual [Runner image checks](../../.github/workflows/runner-checks.yml)
+workflow builds the image on native AMD64 and ARM64 GitHub-hosted runners,
+checks its version and confirms invalid registration inputs fail without
+network access. It does not register a runner, need a registration token or
+contact a fleet. Core CI also checks the shell syntax, Compose configuration
+and candidate selection/extraction fixtures.
+
+Run the same image smoke check locally on a matching Linux Docker host:
+
+```sh
+docker build --tag anyvm-runner:smoke pocs/balena-actions-runner
+bash pocs/balena-actions-runner/test-image.sh anyvm-runner:smoke amd64
+```
+
+Use `arm64` on an ARM64 host. Run these commands from the repository root.
+The smoke check leaves the built image for deliberate cleanup.
 
 `Dockerfile`, `docker-compose.yml` and `entrypoint.sh` build and run the
 historical runner image. Use only a disposable device, a separately reviewed

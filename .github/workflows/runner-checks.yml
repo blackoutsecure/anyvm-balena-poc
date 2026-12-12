@@ -1,0 +1,30 @@
+name: Runner image checks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runner-image:
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            architecture: amd64
+          - runner: ubuntu-24.04-arm
+            architecture: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the optional runner image
+        run: docker build --tag anyvm-runner:smoke pocs/balena-actions-runner
+      - name: Check architecture, version and rejected registration inputs
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: bash pocs/balena-actions-runner/test-image.sh anyvm-runner:smoke "$ARCHITECTURE"
