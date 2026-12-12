@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1070" viewBox="0 0 1500 1070" role="img" aria-labelledby="title description">
   <title id="title">AnyVM on balena community preview architecture</title>
-  <desc id="description">balenaCloud builds and deploys an AnyVM service to a balenaOS device. The operator provides configuration and an HTTPS URL for a reviewed preinstalled qcow2 image, with its SHA-512 and exact size. The adapter verifies the base and stores it with a persistent copy-on-write overlay in the anyvm-data volume. Inside the container, the adapter runs the pinned AnyVM launcher and QEMU guest, monitors guest-provided HTTP readiness on loopback, and uses a private QMP socket for shutdown. QEMU uses the mapped KVM device by default. The guest is not bundled and the service is disabled by default. This is an experimental preview, not a production security boundary.</desc>
+  <desc id="description">balenaCloud builds and deploys an AnyVM service to a balenaOS device. The operator provides configuration and an HTTPS URL for a reviewed preinstalled qcow2 image, with its SHA-512 and exact size. The adapter verifies the base and creates an overlay and writable firmware in the anyvm-data volume, or fresh temporary guest state on a bounded tmpfs with a separate durable base cache. Inside the container, the adapter validates the pinned AnyVM launcher's public headless dry-run JSON and directly supervises QEMU, monitors guest-provided HTTP readiness on loopback, and uses a private QMP socket for shutdown. QEMU uses the mapped KVM device by default. The guest is not bundled and the service is disabled by default. The current source pins patched Debian QEMU. This is an experimental preview, not a production security boundary.</desc>
   <defs>
     <linearGradient id="background" x2="1" y2="1">
       <stop stop-color="#151f2e"/>
@@ -56,7 +56,7 @@
 
     <rect x="510" y="485" width="410" height="245" rx="14" fill="#111d2d" stroke="#4a6378"/>
     <text x="532" y="521" fill="#f8fafc" font-size="23" font-weight="700">AnyVM v0.7.9 + QEMU</text>
-    <text x="532" y="550" fill="#cbd5e1" font-size="17">Pinned launcher and virtual devices</text>
+    <text x="532" y="550" fill="#cbd5e1" font-size="17">Headless JSON; direct QEMU supervision</text>
     <rect x="532" y="574" width="366" height="128" rx="10" fill="#20354a" stroke="#547b8a"/>
     <text x="552" y="605" fill="#f8fafc" font-size="21" font-weight="700">Operator-supplied guest OS</text>
     <text x="552" y="633" fill="#cbd5e1" font-size="16">Preconfigured readiness and shutdown</text>
@@ -67,6 +67,7 @@
     <path d="M510 680h-65" stroke="#5eead4" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
     <text x="110" y="706" fill="#9ad7d0" font-size="16">Guest HTTP readiness via container loopback</text>
     <text x="110" y="733" fill="#a5b4c6" font-size="16">Readiness is guest-reported, not authenticated health.</text>
+    <text x="110" y="764" fill="#9ad7d0" font-size="16">Temporary mode: fresh overlay and firmware on a 256 MiB tmpfs</text>
     <text x="110" y="795" fill="#cbd5e1" font-size="16">Read-only root  •  dropped capabilities  •  no privileged mode or host network</text>
 
     <rect x="1000" y="420" width="420" height="264" rx="16" fill="#18263a" stroke="#507087"/>
@@ -76,7 +77,7 @@
     <text x="1045" y="530" fill="#cbd5e1" font-size="15">SHA-512 and exact size checked</text>
     <rect x="1025" y="560" width="370" height="65" rx="10" fill="#111d2d" stroke="#4a6378"/>
     <text x="1045" y="587" fill="#f8fafc" font-size="18" font-weight="700">Copy-on-write overlay</text>
-    <text x="1045" y="610" fill="#cbd5e1" font-size="15">Persistent guest writes</text>
+    <text x="1045" y="610" fill="#cbd5e1" font-size="15">Persistent mode; firmware also retained</text>
     <text x="1025" y="657" fill="#cbd5e1" font-size="16">Stop guest; back up the entire volume.</text>
 
     <rect x="1000" y="720" width="420" height="120" rx="16" fill="#18263a" stroke="#507087"/>
@@ -89,7 +90,7 @@
     <path d="M1220 305v108" stroke="#5eead4" stroke-width="2.5" marker-end="url(#arrow)"/>
     <path d="M950 587h43" stroke="#5eead4" stroke-width="2.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
     <path d="M950 770h43" stroke="#5eead4" stroke-width="2.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
-    <text x="80" y="896" fill="#fcd39a" font-size="18" font-weight="700">Experimental only: QEMU has an unresolved VM-escape advisory; do not use as a security boundary.</text>
+    <text x="80" y="896" fill="#fcd39a" font-size="18" font-weight="700">Experimental only: patched QEMU is not a production isolation guarantee; use trusted images.</text>
     <text x="80" y="928" fill="#cbd5e1" font-size="17">AMD64 / ARM64 builds; guest and hardware compatibility require separate validation.</text>
     <text x="50" y="1023" fill="#9aaec0" font-size="16">Independent community proof of concept — not an official balena or AnyVM product.</text>
   </g>
