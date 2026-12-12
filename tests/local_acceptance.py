@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Boot, stop, back up and restore a disposable sample VM with Docker."""
+"""Check disposable guest persistence, offline restore and temporary state with Docker."""
 import argparse
 import json
 from pathlib import Path
@@ -18,10 +18,12 @@ def inspect(container):
     return json.loads(run("docker", "inspect", container, capture=True).stdout)[0]
 
 
-def container_logs(container, tail=None):
+def container_logs(container, tail=None, since=None):
     command = ["docker", "logs"]
     if tail is not None:
         command.extend(["--tail", str(tail)])
+    if since is not None:
+        command.extend(["--since", since])
     result = run(*command, container, capture=True, check=False)
     return result.stdout + result.stderr
 
@@ -42,27 +44,40 @@ def marker(logs, run_id, boot):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--context", type=Path, required=True)
+    parser.add_argument("--baseline-context", type=Path,
+                        help="boot this trusted older sample before restoring its stopped state with the candidate")
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--timeout", type=int, default=1800)
     args = parser.parse_args()
     if not re.fullmatch(r"[a-z0-9]{8,32}", args.run_id):
         parser.error("run ID must contain 8–32 lowercase letters or digits")
     context = args.context.resolve(strict=True)
-    if (context / "restore.yml").exists():
+    baseline = args.baseline_context.resolve(strict=True) if args.baseline_context else context
+    upgrade = baseline != context
+    sample = json.loads((context / "sample.json").read_text())
+    if (sample.get("run_id") != args.run_id or sample.get("acceleration") != "tcg"
+            or not re.fullmatch(r"[a-f0-9]{128}", sample.get("sha512", ""))):
+        parser.error("context must be a matching local TCG fixture with a reviewed base digest")
+    if upgrade and sample != json.loads((baseline / "sample.json").read_text()):
+        parser.error("baseline and candidate must use the same sample identity and base image")
+    restore_file = context / "restore.yml"
+    if restore_file.exists() or restore_file.is_symlink():
         raise FileExistsError("refusing to overwrite an existing restore.yml")
-    compose_file = context / "docker-compose.local.yml"
     project = "anyvmtest" + uuid.uuid4().hex[:12]
+    restore_project = project + "restore"
     backup = project + "backup"
-    compose = ["docker", "compose", "-p", project, "-f", str(compose_file)]
     source_volume = project + "_anyvm-sample-" + args.run_id
     source_reserved = False
     backup_created = False
+    restore_created = False
     print(f"ACCEPTANCE_PROJECT={project}", flush=True)
 
     def compose_run(*command, capture=False, check=True, timeout=None, restored=False):
-        prefix = compose[:]
+        directory = context if restored else baseline
+        name = restore_project if restored else project
+        prefix = ["docker", "compose", "-p", name, "-f", str(directory / "docker-compose.local.yml")]
         if restored:
-            prefix += ["-f", str(context / "restore.yml")]
+            prefix += ["-f", str(restore_file)]
         return run(*prefix, *command, capture=capture, check=check, timeout=timeout)
 
     def container_id(restored=False):
@@ -77,7 +92,7 @@ def main():
         container = container_id(restored)
         while time.monotonic() < deadline:
             info = inspect(container)
-            logs = container_logs(container)
+            logs = container_logs(container, since=info["State"]["StartedAt"])
             found = marker(logs, args.run_id, boot)
             if found:
                 if found["previous_clean"] != previous_clean:
@@ -100,58 +115,108 @@ def main():
             raise RuntimeError("guest did not stop cleanly:\n" + logs[-6000:])
         print("PASS: adapter requested powerdown and QEMU exited cleanly", flush=True)
 
+    def verify_isolation(info, expected):
+        if info["HostConfig"]["NetworkMode"] != "none":
+            raise RuntimeError("sample container must be offline")
+        mounts = [mount for mount in info["Mounts"] if mount["Destination"] == "/data"]
+        if len(mounts) != 1 or (mounts[0]["Type"], mounts[0].get("Name")) != ("volume", expected):
+            raise RuntimeError(f"sample did not mount its expected data volume: {expected}")
+
+    def helper(image, entrypoint, *command, mounts=()):
+        return run(
+            "docker", "run", "--rm", "--network", "none", "--read-only",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            *mounts, "--entrypoint", entrypoint, image, *command,
+            timeout=600, capture=True,
+        ).stdout
+
+    def volume_hashes(image, volume):
+        return helper(
+            image, "/bin/bash", "-c", "set -euo pipefail; cd /data; "
+            "find . -path ./temporary-base -prune -o -type f -print0 | "
+            "sort -z | xargs -0 -r sha256sum",
+            mounts=("--mount", f"type=volume,src={volume},dst=/data,readonly"),
+        )
+
     try:
         if run("docker", "volume", "inspect", source_volume, capture=True, check=False).returncode == 0:
             raise RuntimeError("refusing to reuse an existing sample volume")
         source_reserved = True
         compose_run("build", "--quiet", timeout=1800)
-        compose_run("up", "-d", "--no-build", timeout=120)
+        compose_run("create", "--no-build", timeout=120)
+        first_info = inspect(container_id())
+        verify_isolation(first_info, source_volume)
+        compose_run("start", "anyvm-sample", timeout=120)
         first = wait_for(1, None)
-        first_info = inspect(first)
-        mounts = [mount for mount in first_info["Mounts"] if mount["Destination"] == "/data"]
-        if len(mounts) != 1 or mounts[0]["Type"] != "volume":
-            raise RuntimeError("sample does not own one isolated data volume")
-        if mounts[0]["Name"] != source_volume:
-            raise RuntimeError("sample mounted an unexpected volume")
-        image = first_info["Config"]["Image"]
+        source_image = first_info["Image"]
         stop(first)
         if run("docker", "volume", "inspect", backup, capture=True, check=False).returncode == 0:
             raise RuntimeError("refusing to reuse an existing restore volume")
         run("docker", "volume", "create", backup, capture=True)
         backup_created = True
-        run(
-            "docker", "run", "--rm", "--network", "none", "--read-only",
-            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-            "--mount", f"type=volume,src={source_volume},dst=/source,readonly",
-            "--mount", f"type=volume,src={backup},dst=/target",
-            "--entrypoint", "/bin/bash", image, "-c",
-            "set -euo pipefail; tar -C /source --exclude=./qmp.sock -cf - . | tar -C /target -xf -",
-            timeout=600,
+        helper(
+            source_image, "/bin/bash", "-c",
+            "set -euo pipefail; "
+            "tar --sparse -C /source --exclude=./qmp.sock -cf - . | tar -C /target -xf -; "
+            "diff -qr --exclude=qmp.sock /source /target",
+            mounts=("--mount", f"type=volume,src={source_volume},dst=/source,readonly",
+                    "--mount", f"type=volume,src={backup},dst=/target"),
         )
-        print("PASS: stopped volume copied to an isolated restore volume", flush=True)
-
-        compose_run("up", "-d", "--no-build", timeout=120)
-        second = wait_for(2, True)
-        stop(second)
-        (context / "restore.yml").write_text(
-            "services:\n  anyvm-sample:\n    volumes:\n"
-            "      - restored:/data\nvolumes:\n  restored:\n"
+        print("PASS: stopped volume copied and compared with the isolated restore volume", flush=True)
+        source_hashes = volume_hashes(source_image, source_volume)
+        restore_config = (
+            "services:\n  anyvm-sample:\n"
+            + ("" if upgrade else f"    image: {first_info['Config']['Image']}\n")
+            + "    volumes:\n      - restored:/data\nvolumes:\n  restored:\n"
             f"    external: true\n    name: {backup}\n"
         )
-        compose_run("up", "-d", "--no-build", "--force-recreate",
-                    restored=True, timeout=120)
+        with restore_file.open("x") as configuration:
+            restore_created = True
+            configuration.write(restore_config)
+        if upgrade:
+            compose_run("build", "--quiet", restored=True, timeout=1800)
+        compose_run("create", "--no-build", restored=True, timeout=120)
+        restored_info = inspect(container_id(restored=True))
+        verify_isolation(restored_info, backup)
+        restored_image = restored_info["Image"]
+        if upgrade:
+            before, after = (helper(image, "/usr/bin/qemu-img", "--version").splitlines()[0]
+                             for image in (source_image, restored_image))
+            print(f"BASELINE: {before}\nCANDIDATE: {after}", flush=True)
+            if before == after:
+                raise RuntimeError("upgrade fixture did not change the QEMU build")
+        compose_run("start", "anyvm-sample", restored=True, timeout=120)
         restored = wait_for(2, True, restored=True)
-        restored_mounts = [mount for mount in inspect(restored)["Mounts"]
-                           if mount["Destination"] == "/data"]
-        if len(restored_mounts) != 1 or restored_mounts[0]["Name"] != backup:
-            raise RuntimeError("restored guest did not use the isolated backup volume")
         stop(restored, restored=True)
-        print("PASS: backup restored independently with guest state and clean-shutdown marker",
-              flush=True)
+        if volume_hashes(source_image, source_volume) != source_hashes:
+            raise RuntimeError("restoring the copy changed the stopped source volume")
+        print("PASS: verified copy booted independently with guest state and clean-shutdown marker;"
+              " source unchanged", flush=True)
+        compose_run("start", "anyvm-sample", timeout=120)
+        second = wait_for(2, True)
+        stop(second)
+
+        persistent_hashes = volume_hashes(restored_image, backup)
+        restore_file.write_text(restore_config.replace(
+            "    volumes:\n", '    environment:\n      ANYVM_STATE_MODE: "temporary"\n    volumes:\n', 1))
+        compose_run("create", "--force-recreate", "--no-build", restored=True, timeout=120)
+        verify_isolation(inspect(container_id(restored=True)), backup)
+        for _ in range(2):
+            compose_run("start", "anyvm-sample", restored=True, timeout=120)
+            disposable = wait_for(1, None, restored=True)
+            stop(disposable, restored=True)
+        if volume_hashes(restored_image, backup) != persistent_hashes:
+            raise RuntimeError("temporary guest changed the existing persistent state")
+        print("PASS: temporary state reset on restart without changing the persistent guest", flush=True)
     finally:
         errors = []
+        if restore_created:
+            cleanup = compose_run("down", "-t", "330", "--rmi", "local", "--volumes",
+                                  restored=True, capture=True, check=False, timeout=350)
+            restore_file.unlink()
+            if cleanup.returncode:
+                errors.append("restore container cleanup failed: " + cleanup.stderr.strip())
         cleanup = compose_run("down", "-t", "330", "--rmi", "local",
-                              restored=(context / "restore.yml").exists(),
                               capture=True, check=False, timeout=350)
         if cleanup.returncode:
             errors.append("sample container cleanup failed: " + cleanup.stderr.strip())

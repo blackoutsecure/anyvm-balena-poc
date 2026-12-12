@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+from contextlib import nullcontext
 import fcntl
 import hashlib
 import json
@@ -29,6 +30,7 @@ from anyvm_catalog import (
 
 ROOT = Path("/opt/balena-anyvm")
 DATA = Path("/data")
+TEMP_STATE = Path("/run/anyvm-state")
 STOP = threading.Event()
 
 
@@ -143,6 +145,7 @@ def config(env):
         "release": release,
         "arch": arch,
         "acceleration": acceleration,
+        "state_mode": choice(env, "ANYVM_STATE_MODE", ("persistent", "temporary"), "persistent"),
         **options,
         **{key: boolean(env, variable) for key, variable, _ in CLI_SWITCHES},
         "seed": seed,
@@ -234,9 +237,26 @@ def image_info(path):
     return info
 
 
-def prepare(cfg, data=DATA):
+def verify_standalone_base(path, cfg):
+    verify_base(path, cfg)
+    info = image_info(path)
+    if any(key in info for key in ("backing-filename", "full-backing-filename")):
+        raise ValueError("base image must not depend on an external backing file")
+
+
+def require_tmpfs(path, mounts=Path("/proc/self/mountinfo")):
+    if path.resolve() == path and path.is_mount():
+        for line in mounts.read_text().splitlines():
+            fields, _, filesystem = line.partition(" - ")
+            if fields.split()[4:5] == [str(path)] and filesystem.split()[:1] == ["tmpfs"]:
+                return
+    raise PermissionError(f"temporary guest state requires an explicit tmpfs mount at {path}")
+
+
+def prepare(cfg, data=DATA, *, base_dir=None):
     verify_seed(cfg)
-    base, disk, identity = (data / name for name in ("base.qcow2", "disk.qcow2", "profile.json"))
+    base = (base_dir or data) / "base.qcow2"
+    disk, identity = data / "disk.qcow2", data / "profile.json"
     profile = {key: cfg[key] for key in ("os", "release", "sha512", "size")}
     if cfg.get("arch", "x86_64") == "aarch64":
         profile.update(arch="aarch64", gic=cfg["gic"])
@@ -250,14 +270,16 @@ def prepare(cfg, data=DATA):
     if identity.exists():
         if json.loads(identity.read_text()) != profile:
             raise ValueError("profile changed; preserve this volume and use a separate reviewed volume")
-    elif any(path.exists() for path in (base, disk)):
+    elif disk.exists() or (base_dir is None and base.exists()):
         raise ValueError("unidentified guest state was preserved; restore its profile before use")
     else:
         identity.write_text(json.dumps(profile, sort_keys=True) + "\n")
+    partial = base.with_suffix(".qcow2.part")
+    if any(path.is_symlink() or (path.exists() and not path.is_file()) for path in (base, partial)):
+        raise ValueError("base image and staging path must be regular files")
     if not base.exists():
-        if shutil.disk_usage(data).free < cfg["size"] + 128 * 1024**2:
+        if shutil.disk_usage(base.parent).free < cfg["size"] + 128 * 1024**2:
             raise ValueError("insufficient free space for the approved base image")
-        partial = data / "base.qcow2.part"
         opener = urllib.request.build_opener(HTTPSRedirect())
         deadline = time.monotonic() + 600
         with opener.open(cfg["url"], timeout=30) as response, partial.open("wb") as stream:
@@ -274,13 +296,10 @@ def prepare(cfg, data=DATA):
                 if total > cfg["size"]:
                     raise ValueError("guest download exceeded ANYVM_BASE_SIZE")
                 stream.write(chunk)
-        verify_base(partial, cfg)
+        verify_standalone_base(partial, cfg)
         partial.rename(base)
     else:
-        verify_base(base, cfg)
-    base_info = image_info(base)
-    if any(key in base_info for key in ("backing-filename", "full-backing-filename")):
-        raise ValueError("base image must not depend on an external backing file")
+        verify_standalone_base(base, cfg)
     if not disk.exists():
         subprocess.run(
             ["/usr/bin/qemu-img", "create", "-q", "-f", "qcow2",
@@ -429,6 +448,7 @@ def launch_command(cfg, disk, data=DATA):
 def prepare_firmware(args, cfg, data):
     """Dry runs describe per-VM flash files without creating them."""
     runtime = data / "runtime"
+    firmware = FIRMWARE.get(cfg["arch"])
     if runtime.is_symlink() or not runtime.resolve().is_relative_to(data.resolve()):
         raise ValueError("firmware runtime directory must remain inside this guest's data")
     for index, option in enumerate(args[:-1]):
@@ -437,22 +457,27 @@ def prepare_firmware(args, cfg, data):
         fields = dict(item.split("=", 1) for item in args[index + 1].split(","))
         path = Path(fields["file"])
         if fields.get("readonly") == "on":
-            if cfg["arch"] in FIRMWARE:
-                args[index + 1] = args[index + 1].replace(str(path), FIRMWARE[cfg["arch"]][0])
+            if firmware:
+                args[index + 1] = args[index + 1].replace(str(path), firmware[0])
             continue
         if not path.resolve().is_relative_to(runtime.resolve()):
             raise ValueError("writable firmware must remain inside this guest's runtime directory")
+        template = Path(firmware[1]) if firmware else None
         if path.exists() or path.is_symlink():
-            if not stat.S_ISREG(path.lstat().st_mode):
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode):
                 raise ValueError("existing firmware variables must be a regular file")
+            if template and info.st_size != template.stat().st_size:
+                raise ValueError("existing firmware variables do not match the pinned flash size; "
+                                 "state was preserved")
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".firmware-", delete=False) as target:
                 temporary = Path(target.name)
-                if cfg["arch"] in FIRMWARE:
-                    with Path(FIRMWARE[cfg["arch"]][1]).open("rb") as source:
+                if template:
+                    with template.open("rb") as source:
                         shutil.copyfileobj(source, target)
                 else:
                     target.truncate(4 * 1024**2)
@@ -466,7 +491,7 @@ def prepare_firmware(args, cfg, data):
 
 
 def qemu_command(cfg, disk, env, data=DATA):
-    result = subprocess.run(launch_command(cfg, disk, data), env=env,
+    result = subprocess.run(launch_command(cfg, disk, data), env=env, cwd=data,
                             capture_output=True, text=True, timeout=60)
     if result.returncode:
         raise RuntimeError("AnyVM command construction failed: "
@@ -535,7 +560,7 @@ def supervise(command, env, timeout, data=DATA, stop=STOP,
               ready_check=None, ready_timeout=0):
     (data / "qmp.sock").unlink(missing_ok=True)
     (data / "qemu-exit.json").unlink(missing_ok=True)
-    process = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL)
+    process = subprocess.Popen(command, env=env, cwd=data, stdin=subprocess.DEVNULL)
     start_deadline = time.monotonic() + 60
     ready_deadline = time.monotonic() + ready_timeout
     next_ready_check = 0
@@ -607,37 +632,52 @@ def main():
         require_host(cfg)
         if not all(Path(p).is_file() for p in FIRMWARE.get(cfg["arch"], ())):
             raise PermissionError("pinned UEFI CODE/VARS firmware is missing")
+        temporary = cfg["state_mode"] == "temporary"
+        if temporary:
+            require_tmpfs(TEMP_STATE)
         DATA.mkdir(mode=0o700, exist_ok=True)
         DATA.chmod(0o700)
         with (DATA / "owner.lock").open("a") as owner:
             fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            disk = prepare(cfg)
-            if STOP.is_set():
-                raise InterruptedError("stopped before VM launch")
-            (DATA / "home").mkdir(exist_ok=True)
-            env = {
-                "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-                "HOME": str(DATA / "home"),
-                "LANG": "C.UTF-8",
-                "ANYVM_FORWARD_BIND": os.environ.get("ANYVM_FORWARD_BIND", "127.0.0.1"),
-                "ANYVM_FORWARD_PORTS": os.environ.get("ANYVM_FORWARD_PORTS", ""),
-                "ANYVM_ARM_GIC": cfg["gic"],
-                "ANYVM_ACCELERATION": cfg["acceleration"],
-                "ANYVM_GUEST_ARCH": cfg["arch"],
-                "ANYVM_READINESS_PORT": str(cfg["readiness_port"]),
-                "ANYVM_ENABLE_IPV6": "1" if cfg["enable_ipv6"] else "0",
-            }
-            return supervise(
-                qemu_command(cfg, disk, env), env, cfg["stop_timeout"],
-                ready_check=lambda: guest_readiness(cfg),
-                ready_timeout=cfg["readiness_timeout"],
-            )
+            cache = None
+            if temporary:
+                cache = DATA / "temporary-base"
+                if cache.is_symlink():
+                    raise ValueError("temporary base cache must not be a symlink")
+                cache.mkdir(mode=0o700, exist_ok=True)
+            state = tempfile.TemporaryDirectory(dir=TEMP_STATE, prefix="vm-") if temporary else nullcontext(DATA)
+            with state as directory:
+                return run_guest(cfg, Path(directory), cache)
     except PermissionError as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 78
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 70
+
+
+def run_guest(cfg, data, base_dir):
+    disk = prepare(cfg, data, base_dir=base_dir)
+    if STOP.is_set():
+        raise InterruptedError("stopped before VM launch")
+    (data / "home").mkdir(exist_ok=True)
+    env = {
+        "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "HOME": str(data / "home"),
+        "LANG": "C.UTF-8",
+        "ANYVM_FORWARD_BIND": os.environ.get("ANYVM_FORWARD_BIND", "127.0.0.1"),
+        "ANYVM_FORWARD_PORTS": os.environ.get("ANYVM_FORWARD_PORTS", ""),
+        "ANYVM_ARM_GIC": cfg["gic"],
+        "ANYVM_ACCELERATION": cfg["acceleration"],
+        "ANYVM_GUEST_ARCH": cfg["arch"],
+        "ANYVM_READINESS_PORT": str(cfg["readiness_port"]),
+        "ANYVM_ENABLE_IPV6": "1" if cfg["enable_ipv6"] else "0",
+    }
+    return supervise(
+        qemu_command(cfg, disk, env, data), env, cfg["stop_timeout"], data,
+        ready_check=lambda: guest_readiness(cfg),
+        ready_timeout=cfg["readiness_timeout"],
+    )
 
 
 if __name__ == "__main__":

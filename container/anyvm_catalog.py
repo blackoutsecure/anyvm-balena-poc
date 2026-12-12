@@ -82,6 +82,7 @@ VARIABLES = {
     "ANYVM_GUEST_ARCH": ("native", "Upstream arch or amd64/arm64 alias"),
     "ANYVM_ACCELERATION": ("kvm", "kvm or explicit tcg; no automatic fallback"),
     "ANYVM_ARM_GIC": ("host / 3 for TCG", "ARM64 only: host, 2, 3"),
+    "ANYVM_STATE_MODE": ("persistent", "persistent or temporary; temporary writes require /run/anyvm-state tmpfs"),
     "ANYVM_BASE_URL": ("", "Required HTTPS qcow2 URL without credentials/query/fragment"),
     "ANYVM_BASE_SHA512": ("", "Required lowercase SHA-512 of the standalone base"),
     "ANYVM_BASE_SIZE": ("", "Required exact byte count, 1..68719476736"),

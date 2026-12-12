@@ -342,7 +342,10 @@ class FleetSample(unittest.TestCase):
             self.assertIn("mem_limit: 640m", compose)
             self.assertIn('ANYVM_MEMORY_MB: "384"', compose)
             self.assertIn("platform: linux/arm64", (output / "docker-compose.local.yml").read_text())
-            self.assertEqual(json.loads((output / "sample.json").read_text())["memory_profile"], "pi3-low")
+            self.assertEqual(json.loads((output / "sample.json").read_text()), {
+                "run_id": "testrun123", "architecture": "arm64", "acceleration": "kvm",
+                "volume": "anyvm-sample-testrun123", "memory_profile": "pi3-low",
+            })
             with self.assertRaisesRegex(ValueError, "ARM64 and KVM"):
                 sample_context.create(image, "amd64", "kvm", directory / "other", "testrun123", True)
 
@@ -388,10 +391,23 @@ class FleetSample(unittest.TestCase):
             compose = (output / "docker-compose.local.yml").read_text()
             self.assertIn("platform: linux/arm64", compose)
             self.assertNotIn("/dev/kvm", compose)
+            self.assertIn("/run/anyvm-state:rw,noexec,nosuid,nodev,size=256m,mode=0700", compose)
+            self.assertNotIn("/run/anyvm-state", (output / "docker-compose.yml").read_text())
+            self.assertEqual(json.loads((output / "sample.json").read_text())["sha512"],
+                             sample_context.digest(image))
             self.assertTrue((output / "Dockerfile.local").read_text().startswith("ARG BALENA_ARCH=aarch64\n"))
             with self.assertRaisesRegex(ValueError, "only support ARM64 TCG"):
                 sample_context.create(image, "amd64", "tcg", directory / "other", "testrun123",
                                       local_host="arm64")
+
+    def test_alternate_runtime_is_rejected_for_fleet_fixture(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            output = directory / "sample"
+            with self.assertRaisesRegex(ValueError, "offline TCG"):
+                sample_context.create(directory / "unused.qcow2", "arm64", "kvm", output,
+                                      "testrun123", runtime_source=directory / "baseline")
+            self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":

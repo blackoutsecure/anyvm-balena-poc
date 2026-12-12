@@ -163,6 +163,50 @@ class RuntimeContract(unittest.TestCase):
                 runtime.prepare_firmware(args, cfg, data)
             self.assertEqual(path.read_bytes(), template.read_bytes())
 
+    def test_incompatible_persistent_flash_is_preserved_and_not_booted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            path = data / "runtime/vars.fd"
+            path.parent.mkdir()
+            template = data / "template.fd"
+            template.write_bytes(b"firmware template")
+            path.write_bytes(b"truncated")
+            args = ["-drive", f"if=pflash,format=raw,file={path}"]
+            with patch.dict(runtime.FIRMWARE, aarch64=("../unused", template)):
+                with self.assertRaisesRegex(ValueError, "pinned flash size"):
+                    runtime.prepare_firmware(args, {"arch": "aarch64"}, data)
+                self.assertEqual(path.read_bytes(), b"truncated")
+                variables = b"v" * len(template.read_bytes())
+                path.write_bytes(variables)
+                runtime.prepare_firmware(args, {"arch": "aarch64"}, data)
+                self.assertEqual(path.read_bytes(), variables)
+
+    def test_temporary_state_rejects_missing_tmpfs_before_touching_volume(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory) / "data"
+            with (patch.object(runtime, "DATA", data),
+                  patch.object(runtime, "TEMP_STATE", Path(directory)),
+                  patch.object(runtime, "require_host"),
+                  patch.dict(os.environ, settings(ANYVM_STATE_MODE="temporary"), clear=True)):
+                self.assertEqual(runtime.main(), 78)
+            self.assertFalse(data.exists())
+
+    def test_temporary_state_requires_tmpfs_at_the_exact_mount_point(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            path = root / "anyvm-state"
+            mounts = root / "mountinfo"
+            path.mkdir()
+            with patch.object(Path, "is_mount", return_value=True):
+                for target, filesystem in ((root, "tmpfs"), (path, "ext4"), (path, "tmpfs")):
+                    with self.subTest(target=target, filesystem=filesystem):
+                        mounts.write_text(f"10 1 0:1 / {target} rw - {filesystem} none rw\n")
+                        if target == path and filesystem == "tmpfs":
+                            runtime.require_tmpfs(path, mounts)
+                        else:
+                            with self.assertRaisesRegex(PermissionError, "explicit tmpfs"):
+                                runtime.require_tmpfs(path, mounts)
+
     def test_reference_commands_are_offline_and_do_not_export_credentials(self):
         helper = [sys.executable, str(ROOT / "scripts/anyvm-profile.py")]
         env = dict(os.environ, **{
@@ -181,6 +225,8 @@ class RuntimeContract(unittest.TestCase):
         variables = json.loads(subprocess.run(helper + ["--variables", "--json"],
                                capture_output=True, text=True, check=True).stdout)
         self.assertIn("ANYVM_SEED_PATH", variables)
+        self.assertEqual(variables["ANYVM_STATE_MODE"]["default"], "persistent")
+        self.assertEqual(runtime.config(settings())["state_mode"], "persistent")
         self.assertNotIn("ANYVM_QEMU_ARGS", variables)
         guests = json.loads(subprocess.run(helper + ["--list", "--json", "--acceleration", "tcg"],
                             capture_output=True, text=True, check=True).stdout)

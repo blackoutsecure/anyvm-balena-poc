@@ -115,7 +115,11 @@ volume upgrades or restores on hardware.
 The Ubuntu-based v0.1.8 direct-launch candidate passed the Debian 13/ARM64 fixture
 under native-ARM64-host TCG: HTTP identity/readiness, clean shutdown, a second
 boot with a clean-stop marker, and an independent stopped-volume restore.
-This is a local container test, not balena hardware acceptance.
+A separate local TCG drill booted a verified copy of that v0.1.8 guest state
+under the Debian QEMU 10.0.13 runtime without changing the stopped source.
+Two subsequent temporary boots started fresh without changing the copied
+persistent files. These are local container tests, not hardware upgrade
+or restore acceptance.
 
 The candidate also passed Debian 13/AMD64 boot, HTTP readiness and a managed
 KVM service restart on the disposable generic-amd64 device. The guest reported
@@ -193,10 +197,10 @@ upstream `--supervise`/status are not a second lifecycle authority.
 The recommended path is to boot an **already installed, operator-reviewed
 qcow2**, not run an OS installer on each device. The adapter downloads and
 verifies the base image once, then starts AnyVM with `--qcow2` pointing to a
-persistent copy-on-write overlay. Guest writes go into the overlay; the verified
-base remains unchanged. The entire `anyvm-data` volume is required for backup
-and restore, and the overlay can grow as the guest writes data. The guest still
-needs its own updates and security maintenance.
+copy-on-write overlay. Guest writes go into the overlay; the verified base
+remains unchanged. The overlay persists by default or can be disposable in
+[temporary mode](#operations-and-recovery). The guest still needs its own
+updates and security maintenance.
 
 No separate AnyVM or QEMU installation on balenaOS is required: the service
 builds an architecture-specific Debian container with QEMU and a
@@ -479,6 +483,7 @@ variables accept exactly `0` or `1`.
 | `ANYVM_OS`, `ANYVM_RELEASE` | `freebsd`, `15.1` in the manifest | `--os`, `--release`; explicit reviewed image/release, not upstream automatic image selection |
 | `ANYVM_GUEST_ARCH` | native container architecture | `--arch`; `amd64`/`x86_64` and `arm64`/`aarch64` aliases accepted; matching host in KVM mode |
 | `ANYVM_ACCELERATION` | `kvm` | Enforced native KVM, or explicit bounded `--tcg`; ARM64 hosts stay native-guest-only; never silently falls back |
+| `ANYVM_STATE_MODE` | `persistent` | `persistent` keeps guest state on `/data`; `temporary` starts fresh writable state on a separate tmpfs |
 | `ANYVM_BASE_URL`, `ANYVM_BASE_SHA512`, `ANYVM_BASE_SIZE` | empty | Adapter acquisition/verification, then `--qcow2` with the owned overlay; HTTPS URL, lowercase SHA-512 and exact byte size required |
 | `ANYVM_MEMORY_MB`, `ANYVM_CPUS` | `1024`, `2` | `--mem`, `--cpu`; 256–16384 MiB / 1–16 vCPUs for KVM. TCG defaults to one vCPU and caps at 2048 MiB / two vCPUs |
 | `ANYVM_CPU_TYPE` | empty: upstream automatic choice | Bounded `--cpu-type`, **TCG only**: x86_64 `max` or `qemu64`; aarch64 `max`, `cortex-a72` or `neoverse-n1`. Other architectures retain upstream CPU fixes |
@@ -566,8 +571,8 @@ documented/pinned CLI options and environment-dependent behavior.
 | --- | --- |
 | `--builder`, omitted/automatic release selection | Adapter policy: reviewed qcow2 bytes and SHA-512 replace upstream catalog/key acquisition. A variable cannot change the pinned launcher, emulator or image provenance |
 | Direct `--qcow2 <path>` | Restricted mapping above: the adapter supplies its owned, verified overlay. Arbitrary container/host file paths are not accepted |
-| `--data-dir` / `--workingdir`, `--cache-dir` | Storage/lifecycle policy: paths stay within the named `/data` volume. A read-only root, volume ownership lock and whole-volume backup contract must not be bypassed; the base is already cached |
-| `--snapshot` | Persistence policy: snapshot discards guest writes and can need substantial temporary storage; this profile has a 64-MiB `/tmp`. A dedicated disposable snapshot profile is not implemented |
+| `--data-dir` / `--workingdir`, `--cache-dir` | Storage/lifecycle policy: the adapter owns storage paths, the volume lock and the verified base cache; arbitrary mounts and paths are not accepted |
+| `--snapshot` | Use `ANYVM_STATE_MODE=temporary` for a disposable overlay and writable firmware on an explicit tmpfs; upstream snapshot or revert is not used |
 | `--uefi`, `--firmware`, `--firmware-vars` | Boot/provenance policy: upstream guest defaults and pinned architecture firmware are retained. No arbitrary boot-code URL/path or user-supplied writable firmware store is accepted |
 | Raw CPU features, native `--cpu-type`, `--enable-pmu` | Host/guest stability policy: retain reviewed CPU compatibility handling; no arbitrary feature flags or profiling guarantee. See the PMU caveat below |
 | Other `--nc` / `--disktype` values or comma-appended device options | Bounded virtual-device mappings only. RISC-V/POWER defaults remain intact, including NetBSD/riscv64 MMIO transport; a generic PCI override can leave it without its disk/NIC |
@@ -585,7 +590,7 @@ documented/pinned CLI options and environment-dependent behavior.
 | `--sync no/off`, `--sync-time [off]` | No shared folders or post-boot guest commands are run in the dry-run/direct-launch path. Provision guest time synchronization in the image; the VM still receives its upstream-selected virtual RTC |
 | `--whpx`, macOS HVF | Host-platform limitation: balenaOS is Linux. Windows WHPX and macOS HVF are not Linux accelerators; use native KVM or mapped AMD64-host TCG |
 | Physical USB/GPU/UART/NIC/VFIO passthrough, bridges, extra NICs or raw QEMU arguments | Not a documented generic AnyVM variable mechanism, and not implemented here. Explicit Compose devices, host drivers/IOMMU, privileges and reviewed QEMU wiring would be needed. `/dev/kvm` is the only mapped host device |
-| `GITHUB_TOKEN` / `GH_TOKEN`, `ANYVM_INSTALLED`, `XDG_CACHE_HOME`, `HOME`, `PATH`, display/Windows/cloud-shell detection variables | Not forwarded from balena into the launcher. Its environment and persistent paths are fixed; no automatic GitHub credential, desktop/tunnel detection or runtime installation behavior is requested |
+| `GITHUB_TOKEN` / `GH_TOKEN`, `ANYVM_INSTALLED`, `XDG_CACHE_HOME`, `HOME`, `PATH`, display/Windows/cloud-shell detection variables | Not forwarded from balena into the launcher. The adapter owns the environment and paths; no automatic GitHub credential, desktop/tunnel detection or runtime installation behavior is requested |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and lowercase equivalents | Partial host-side behavior, not generic AnyVM forwarding: Python urllib can use HTTP(S) proxy settings for the adapter's HTTPS base download. Private readiness explicitly bypasses proxies. The child launcher does not inherit them; AnyVM's SOCKS5 / `ALL_PROXY` support is not mapped |
 | `BALENA_*` / `RESIN_*`; `TZ` | No automatic guest environment, secret or timezone injection. The profile helper can explicitly serialize allowlisted non-secret identity for a guest-compatible seed; Supervisor credentials/API access remain excluded |
 | `ANYVM_VER`, runtime package installation/update, `--help` / `-h` | Build/development concerns: `ANYVM_VER` is fixed to `0.7.9`; other values fail. Change/review the pinned build for updates. Help and upstream cloud trials are operator tools, not service-mode variables |
@@ -613,15 +618,35 @@ automatic boot loops after a configuration error or unexpected guest exit.
 Investigate errors before restarting. A service stop requests ACPI shutdown
 and reports forced cleanup as failure.
 
-Guest state, including the verified base, writable overlay, profile identity
-and ARM firmware variables, belongs to the `anyvm-data` volume. Use a separate
-volume per guest/profile. Stop the service and ensure no process owns the
-volume before backing up **the whole volume** to protected off-device storage;
-verify checksums and test a restore into a new isolated volume. Do not rebase,
-repair, delete or overwrite a live volume. Backups can contain credentials and
-must be protected. There is no automatic backup, migration, rollback or guest
-update mechanism. App-update and host-reboot locks are not automatically held;
-forced updates and power loss require a recovery plan.
+| Mode | Durable data | Use |
+| --- | --- | --- |
+| `persistent` (default) | `/data` holds the verified base, overlay, guest profile, writable firmware and runtime records | Guests whose changes must survive restart or service replacement |
+| `temporary` | `/data/temporary-base/` retains the independently verified base cache and download staging. Overlay, writable firmware and runtime files start fresh under `/run/anyvm-state` | Low-write disposable guests; restarting in `persistent` with the original profile resumes any existing durable guest |
+
+Set `ANYVM_STATE_MODE` as an AnyVM service variable. Both modes keep the
+`anyvm-data:/data` mapping and take the same ownership lock. The
+[Supervisor Compose contract](https://docs.balena.io/reference/supervisor/docker-compose/)
+supports the supplied `/run/anyvm-state` tmpfs. The adapter refuses temporary
+mode if that mount is absent; the regular root filesystem is not a fallback.
+The 256 MiB tmpfs includes ARM64 firmware and counts against service memory
+as writes accumulate. A full tmpfs can cause guest I/O failure. Leave RAM
+headroom beyond guest memory and QEMU overhead; do not assume it fits a Pi 3.
+Allow disk space for a second copy of the base if both modes use the same
+image. Tmpfs is not a secure-erasure guarantee and does not change service
+log retention. Neither mode overwrites an existing base with different
+bytes; use a separate volume or remove **only** the temporary cache offline
+after backing up if switching its approved base.
+
+Keep the volume name unchanged across deployments. balena
+[named volumes](https://docs.balena.io/learn/develop/runtime/#storage)
+persist on the same device/fleet across releases, but they are not synced or
+backed up by balena. Moving fleets or purging device data can remove them.
+Stop all writers before backing up **the whole volume** to protected
+off-device storage; verify checksums and test the copy in a separate volume
+mounted at `/data` so the overlay's backing path stays valid. Never overwrite
+or rebase a live volume. Rolling back a release does not roll back the guest
+disk. Backups may contain credentials. There is no automatic backup, migration,
+rollback or guest update, and the App does not hold balena update/reboot locks.
 
 ## Architectures and device selection
 
@@ -897,10 +922,14 @@ boot or release-support claims.
 The [guest acceptance workflow](.github/workflows/guest-acceptance.yml) prepares
 pinned, checksum-verified Debian 13 AMD64 and ARM64 cloud images with the
 repository's optional Python hello-world service. It exercises boot, the
-readiness and `/hello` responses, clean powerdown, restart, and a stopped-volume
-backup restored into a separate volume. Both guests use explicit TCG on the
-matching native runner architecture; this does not prove KVM or balena
-hardware compatibility.
+readiness and `/hello` responses, clean powerdown, restart, and a verified
+stopped-volume restore. It also boots twice in temporary mode against the
+restored volume and confirms the durable guest files did not change. Dispatch
+with `compare_with_v018=true` to copy a stopped volume from the pinned Ubuntu
+v0.1.8 source and boot the copy with the current Debian runtime. The baseline
+is test-only and never deployed to a fleet. Both guests use offline Docker
+containers and explicit TCG on the matching native runner architecture;
+this does not establish hardware upgrade or restore support.
 
 In [this run](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/47884610228),
 both fixtures passed the complete lifecycle with version 0.1.5's graphics. An

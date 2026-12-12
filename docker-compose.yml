@@ -13,6 +13,7 @@ services:
       ANYVM_READINESS_PORT: "8080"
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
+      - /run/anyvm-state:rw,noexec,nosuid,nodev,size=256m,mode=0700
     stop_grace_period: 330s
     devices:
       - /dev/kvm:/dev/kvm

@@ -33,12 +33,14 @@ def main():
     parser.add_argument("--release")
     parser.add_argument("--arch", type=canonical_arch, choices=tuple(runtime.QEMU_BINARIES), default="x86_64")
     parser.add_argument("--acceleration", choices=("kvm", "tcg"), default="kvm")
+    parser.add_argument("--state-mode", choices=("persistent", "temporary"))
     parser.add_argument("--gic", choices=("host", "2", "3"))
     args = parser.parse_args()
     if args.list or args.variables or args.balena_context or args.host:
         if sum((args.list, args.variables, args.balena_context, args.host)) != 1:
             parser.error("choose only one reference command")
-        if args.image or args.url or args.os or args.release or args.arch != "x86_64" or args.gic is not None:
+        if (args.image or args.url or args.os or args.release or args.arch != "x86_64"
+                or args.gic is not None or args.state_mode is not None):
             parser.error("reference commands cannot be combined with image or profile options")
         if args.host:
             print(json.dumps({
@@ -94,6 +96,8 @@ def main():
             variables["ANYVM_ARM_GIC"] = args.gic or ("3" if args.acceleration == "tcg" else "host")
         elif args.gic is not None:
             raise ValueError("--gic is only applicable to aarch64")
+        if args.state_mode is not None:
+            variables["ANYVM_STATE_MODE"] = args.state_mode
         runtime.config(variables)
         for key, value in variables.items():
             print(f"{key}={value}")

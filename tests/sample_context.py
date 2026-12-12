@@ -15,32 +15,37 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def create(image, architecture, acceleration, output, run_id, pi3_low_memory=False,
-           local_host="amd64"):
+           local_host="amd64", runtime_source=ROOT):
     if not re.fullmatch(r"[a-z0-9]{8,32}", run_id):
         raise ValueError("run ID must contain 8–32 lowercase letters or digits")
     if pi3_low_memory and (architecture != "arm64" or acceleration != "kvm"):
         raise ValueError("the Pi 3 low-memory profile requires ARM64 and KVM")
     if acceleration == "tcg" and local_host == "arm64" and architecture != "arm64":
         raise ValueError("ARM64 hosts only support ARM64 TCG guests")
+    if runtime_source != ROOT and acceleration != "tcg":
+        raise ValueError("an alternate runtime is allowed only in the offline TCG fixture")
     image = image.resolve(strict=True)
     if output.exists():
         raise FileExistsError(f"refusing to overwrite {output}")
     output.mkdir(parents=True)
-    for relative in (
-        "container/anyvm.py", "container/anyvm_catalog.py", "container/install-anyvm-packages.sh",
-        "scripts/qmp-command.py", "scripts/anyvm-health.py",
-        "tests/fixture_bootstrap.py",
-    ):
+    runtime_files = ["container/anyvm.py", "container/anyvm_catalog.py",
+                     "scripts/qmp-command.py", "scripts/anyvm-health.py"]
+    installer = "container/install-anyvm-packages.sh"
+    if (runtime_source / installer).is_file():
+        runtime_files.append(installer)
+    for relative in runtime_files:
         target = output / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / relative, target)
+        shutil.copyfile(runtime_source / relative, target)
+    (output / "tests").mkdir()
+    shutil.copyfile(ROOT / "tests/fixture_bootstrap.py", output / "tests/fixture_bootstrap.py")
     shutil.copyfile(image, output / "guest.qcow2")
     subprocess.run([
         "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "365",
         "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
         "-keyout", str(output / "localhost.key"), "-out", str(output / "localhost.crt"),
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    template = (ROOT / "Dockerfile.anyvm.template").read_text()
+    template = (runtime_source / "Dockerfile.anyvm.template").read_text()
     template += (
         "\nCOPY guest.qcow2 localhost.key localhost.crt /opt/anyvm-acceptance/\n"
         "COPY tests/fixture_bootstrap.py /opt/anyvm-acceptance/bootstrap.py\n"
@@ -57,6 +62,7 @@ def create(image, architecture, acceleration, output, run_id, pi3_low_memory=Fal
     container_memory = "640m" if pi3_low_memory else "1536m"
     guest_memory = "384" if pi3_low_memory else "512"
     device = "    devices:\n      - /dev/kvm:/dev/kvm\n" if acceleration == "kvm" else ""
+    sha512 = digest(image)
     compose = f'''version: "2.4"
 
 services:
@@ -85,7 +91,7 @@ services:
       ANYVM_GUEST_ARCH: "{guest_arch}"
       ANYVM_ACCELERATION: "{acceleration}"
       ANYVM_BASE_URL: "https://localhost:18443/guest.qcow2"
-      ANYVM_BASE_SHA512: "{digest(image)}"
+      ANYVM_BASE_SHA512: "{sha512}"
       ANYVM_BASE_SIZE: "{image.stat().st_size}"
       ANYVM_MEMORY_MB: "{guest_memory}"
       ANYVM_CPUS: "1"
@@ -101,6 +107,8 @@ volumes:
     (output / "docker-compose.local.yml").write_text(
         compose.replace("  anyvm-sample:\n", f"  anyvm-sample:\n    platform: linux/{host}\n", 1)
         .replace("dockerfile: Dockerfile.anyvm.template", "dockerfile: Dockerfile.local")
+        .replace("    tmpfs:\n", "    tmpfs:\n"
+                 "      - /run/anyvm-state:rw,noexec,nosuid,nodev,size=256m,mode=0700\n")
     )
     device_type = "generic-amd64" if architecture == "amd64" else "raspberrypi3-64"
     (output / "balena.yml").write_text(f'''name: AnyVM hello-world acceptance
@@ -127,6 +135,8 @@ data:
         "run_id": run_id, "architecture": architecture, "acceleration": acceleration,
         "volume": volume,
     }
+    if acceleration == "tcg":
+        sample["sha512"] = sha512
     if pi3_low_memory:
         sample["memory_profile"] = "pi3-low"
     (output / "sample.json").write_text(json.dumps(sample, sort_keys=True) + "\n")
@@ -144,9 +154,11 @@ def main():
                         help="use the experimental 384 MiB guest/640 MiB container profile")
     parser.add_argument("--local-host", choices=("amd64", "arm64"), default="amd64",
                         help="Docker host architecture for local TCG (default: amd64)")
+    parser.add_argument("--runtime-source", type=Path, default=ROOT,
+                        help="trusted App source for an offline upgrade baseline")
     args = parser.parse_args()
     create(args.image, args.architecture, args.acceleration, args.output, args.run_id,
-           args.pi3_low_memory, args.local_host)
+           args.pi3_low_memory, args.local_host, args.runtime_source.resolve(strict=True))
 
 
 if __name__ == "__main__":

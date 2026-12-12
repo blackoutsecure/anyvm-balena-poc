@@ -18,6 +18,11 @@ on:
       - Dockerfile.anyvm.template
       - .github/workflows/guest-acceptance.yml
   workflow_dispatch:
+    inputs:
+      compare_with_v018:
+        description: Test an offline restore from the pinned Ubuntu v0.1.8 baseline
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,6 +43,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check out the pinned upgrade baseline
+        if: github.event_name == 'workflow_dispatch' && inputs.compare_with_v018
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 6cc20a2379ef6fc9eb02d5859415fbfaff609334
+          path: .upgrade-baseline
+          persist-credentials: false
       - name: Build offline image preparation tools
         run: docker build --quiet -f tests/Dockerfile.guest-tools -t anyvm-guest-tools .
       - name: Prepare the disposable guest
@@ -50,14 +62,22 @@ jobs:
             --mount "type=bind,src=$RUNNER_TEMP/anyvm-guest,dst=/out" \
             anyvm-guest-tools python3 /repo/tests/prepare_guest.py \
               --architecture "$ARCHITECTURE" --output /out/guest.qcow2
-      - name: Boot, stop, back up and restore through the adapter
+      - name: Boot, restore and verify both storage modes
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
+          COMPARE_WITH_V018: ${{ inputs.compare_with_v018 }}
         run: |
           RUN_ID="g${GITHUB_RUN_ID}${GITHUB_RUN_ATTEMPT}${ARCHITECTURE}"
-          python3 tests/sample_context.py \
-            --image "$RUNNER_TEMP/anyvm-guest/guest.qcow2" \
-            --architecture "$ARCHITECTURE" --acceleration tcg --local-host "$ARCHITECTURE" \
-            --run-id "$RUN_ID" --output "$RUNNER_TEMP/anyvm-sample"
+          SAMPLE_ARGS=(--image "$RUNNER_TEMP/anyvm-guest/guest.qcow2"
+            --architecture "$ARCHITECTURE" --acceleration tcg --local-host "$ARCHITECTURE"
+            --run-id "$RUN_ID")
+          python3 tests/sample_context.py "${SAMPLE_ARGS[@]}" --output "$RUNNER_TEMP/anyvm-sample"
+          BASELINE_ARGS=()
+          if [[ "$COMPARE_WITH_V018" == 'true' ]]; then
+            python3 tests/sample_context.py "${SAMPLE_ARGS[@]}" --runtime-source .upgrade-baseline \
+              --output "$RUNNER_TEMP/anyvm-baseline"
+            BASELINE_ARGS=(--baseline-context "$RUNNER_TEMP/anyvm-baseline")
+          fi
           python3 tests/local_acceptance.py \
-            --context "$RUNNER_TEMP/anyvm-sample" --run-id "$RUN_ID" --timeout 1200
+            --context "$RUNNER_TEMP/anyvm-sample" --run-id "$RUN_ID" --timeout 1200 \
+            "${BASELINE_ARGS[@]}"

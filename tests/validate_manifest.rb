@@ -41,4 +41,11 @@ variables.each do |entry|
 end
 disabled = variables.find { |entry| entry.key?("ANYVM_ENABLE_EXPERIMENTAL") }
 abort "The App must remain disabled by default" unless disabled && disabled.values.first.to_s == "0"
-puts "App manifest matches the documented balena.yml structure"
+storage = variables.find { |entry| entry.key?("ANYVM_STATE_MODE") }
+abort "The App must default to persistent state" unless storage && storage.values.first == "persistent"
+compose = YAML.safe_load(File.read(File.join(__dir__, "..", "docker-compose.yml")))
+service = compose.fetch("services").fetch("anyvm")
+abort "The App must retain its named data volume" unless service.fetch("volumes").include?("anyvm-data:/data")
+abort "The App needs bounded temporary state" unless service.fetch("tmpfs").include?(
+  "/run/anyvm-state:rw,noexec,nosuid,nodev,size=256m,mode=0700")
+puts "App manifest and storage settings match the documented defaults"

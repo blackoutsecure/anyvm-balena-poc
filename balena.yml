@@ -22,6 +22,9 @@ post-provisioning: |-
   variables, container-visible host facts and allowlisted balena identity.
   Optional provisioning seed disks need a separate read-only mount and
   SHA-512; no host credentials or hardware are automatically passed to guests.
+  `ANYVM_STATE_MODE=persistent` is the default. `temporary` starts a fresh
+  guest overlay and firmware store on a 256 MiB tmpfs each time. A separate
+  base cache remains on disk, and temporary state consumes container memory.
 
   **Security:** This source uses Debian QEMU `1:10.0.13+ds-0+deb13u1`,
   fixed for [CVE-2026-3886](https://security-tracker.debian.org/tracker/CVE-2026-3886).
@@ -59,6 +62,7 @@ data:
   - ANYVM_OS: freebsd
   - ANYVM_RELEASE: '15.1'
   - ANYVM_ACCELERATION: kvm
+  - ANYVM_STATE_MODE: persistent
   - ANYVM_CPU_TYPE: ''
   - ANYVM_NETWORK_CARD: ''
   - ANYVM_DISK_INTERFACE: ''
