@@ -88,6 +88,11 @@ so changing this source manifest alone does not update an existing release.
 Deploying from balenaHub instead builds the latest linked repository source
 for the chosen fleet.
 
+The public listing is still on [v0.1.6](https://dashboard.balena-cloud.com/apps/2435655/releases/4563656).
+[v0.1.7](https://dashboard.balena-cloud.com/apps/2435655/releases/4577226) is a
+built draft, not the selected public release. A source deployment from `main`
+uses the v0.1.7 candidate.
+
 * Icon: [PNG](logo.png) · [earlier vector concept](logo.svg)
 * Banner: [PNG](assets/marketplace-banner.png) · [SVG source](assets/marketplace-banner.svg)
 
@@ -97,8 +102,14 @@ in the same directory as the SVG.
 ## What works today
 
 Version 0.1.7 integrates selected AnyVM v0.7.9 headless flags without
-changing the adapter's storage, readiness, or shutdown contract. The
-physical device results below used v0.7.8 unless stated otherwise.
+changing the adapter's storage, readiness, or shutdown contract. A disposable
+Debian 13/amd64 fixture reached HTTP readiness before and after a managed
+KVM service restart on one generic-amd64 device and reported a clean previous
+shutdown. The matching Pi 3 trial stopped before deployment: available memory
+was below the test-only 256 MiB preflight floor, even with the low-memory
+profile and undervoltage override. That is not an ARM64 guest boot failure;
+it leaves the v0.7.9 ARM64 hardware result unverified. Other physical results
+below used v0.7.8 unless stated otherwise.
 
 Before version 0.1.5 changed graphics, one pre-provisioned FreeBSD/amd64 guest
 booted and persisted through three service restarts on one disposable
