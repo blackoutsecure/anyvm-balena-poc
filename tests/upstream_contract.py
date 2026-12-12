@@ -21,22 +21,39 @@ ROOT = Path("/opt/balena-anyvm")
 spec = importlib.util.spec_from_file_location("adapter", ROOT / "runtime.py")
 adapter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(adapter)
-original_open, original_exists, original_access = builtins.open, os.path.exists, os.access
+original_open, original_listdir = builtins.open, os.listdir
+original_exists, original_access = os.path.exists, os.access
 host_arch = adapter.canonical_arch(platform.machine())
 
 
-def dry_run(cfg, disk, data, environment):
+def dry_run(cfg, disk, data, environment, *, amd_hyperv=False):
+    def fixture_open(path, *args, **kwargs):
+        if path == "/proc/cpuinfo" and host_arch == "x86_64":
+            vendor = "AuthenticAMD" if amd_hyperv else "GenuineIntel"
+            return io.StringIO(f"vendor_id : {vendor}\nflags :{' hypervisor' if amd_hyperv else ''}\n")
+        if path == "/proc/sys/kernel/osrelease":
+            return io.StringIO("6.8.0-fixture\n")
+        return original_open(path, *args, **kwargs)
+
+    def fixture_listdir(path):
+        if path == "/sys/bus/vmbus/devices":
+            return ["fixture-device"] if amd_hyperv else []
+        return original_listdir(path)
+
     output = io.StringIO()
     command = adapter.launch_command(cfg, disk, data)
-    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-        with patch.dict(os.environ, environment), patch.object(sys, "argv", command[1:]):
-            with patch("os.path.exists", lambda path: path == "/dev/kvm" or original_exists(path)):
-                with patch("os.access", lambda path, mode: path == "/dev/kvm" or original_access(path, mode)):
-                    try:
-                        runpy.run_path(str(ROOT / "upstream.py"), run_name="__main__")
-                    except SystemExit as error:
-                        if error.code not in (None, 0):
-                            raise AssertionError(output.getvalue()) from error
+    with (
+        contextlib.redirect_stdout(output), contextlib.redirect_stderr(output),
+        patch.dict(os.environ, environment), patch.object(sys, "argv", command[1:]),
+        patch("builtins.open", fixture_open), patch("os.listdir", fixture_listdir),
+        patch("os.path.exists", lambda path: path == "/dev/kvm" or original_exists(path)),
+        patch("os.access", lambda path, mode: path == "/dev/kvm" or original_access(path, mode)),
+    ):
+        try:
+            runpy.run_path(str(ROOT / "upstream.py"), run_name="__main__")
+        except SystemExit as error:
+            if error.code not in (None, 0):
+                raise AssertionError(output.getvalue()) from error
     command = json.loads(output.getvalue().splitlines()[-1])["qemu"]
     assert command[0] == "/usr/bin/" + adapter.QEMU_BINARIES[cfg["arch"]], command
     args = adapter.normalize_qemu(command[1:], environment, data, cfg["arch"])
@@ -48,11 +65,20 @@ def paused_smoke(command, data):
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         deadline = time.monotonic() + 10
-        while not (data / "qmp.sock").exists() and process.poll() is None and time.monotonic() < deadline:
+        error = "no private QMP socket"
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise AssertionError(process.communicate()[0].decode())
+            if (data / "qmp.sock").exists():
+                try:
+                    status = adapter.qmp("query-status", data)
+                except (RuntimeError, subprocess.TimeoutExpired) as exc:
+                    error = str(exc)
+                else:
+                    break
             time.sleep(0.05)
-        if process.poll() is not None:
-            raise AssertionError(process.communicate()[0].decode())
-        status = adapter.qmp("query-status", data)
+        else:
+            raise AssertionError(f"{command[0]} did not start: {error}")
         assert status["return"]["status"] == "prelaunch", status
         adapter.qmp("quit", data)
         assert process.wait(timeout=5) == 0
@@ -158,19 +184,11 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
     print("PASS: direct QEMU forced-stop is reported as failure")
 
     if host_arch == "x86_64":
-        def fake_open(path, *args, **kwargs):
-            if str(path) == "/proc/cpuinfo":
-                return io.StringIO("vendor_id : AuthenticAMD\nflags : hypervisor\n")
-            return original_open(path, *args, **kwargs)
-
-        original_listdir = os.listdir
-        with patch("builtins.open", fake_open):
-            with patch("os.listdir", lambda path: ["synthetic-device"] if str(path) == "/sys/bus/vmbus/devices" else original_listdir(path)):
-                native = dict(cfg, os="libernt", acceleration="kvm")
-                try:
-                    dry_run(native, disk, data, {})
-                except AssertionError as error:
-                    assert "--require-accel" in str(error), error
-                else:
-                    raise AssertionError("upstream silently fell back from required KVM")
+        native = dict(cfg, os="libernt", acceleration="kvm")
+        try:
+            dry_run(native, disk, data, {}, amd_hyperv=True)
+        except AssertionError as error:
+            assert "--require-accel" in str(error) and "Hyper-V" in str(error), error
+        else:
+            raise AssertionError("upstream silently fell back from required KVM")
         print("PASS: required acceleration rejects the simulated AMD/Hyper-V host")

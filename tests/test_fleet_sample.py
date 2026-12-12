@@ -312,6 +312,7 @@ class FleetSample(unittest.TestCase):
             compose = (output / "docker-compose.yml").read_text()
             self.assertIn("mem_limit: 640m", compose)
             self.assertIn('ANYVM_MEMORY_MB: "384"', compose)
+            self.assertIn("platform: linux/arm64", (output / "docker-compose.local.yml").read_text())
             self.assertEqual(json.loads((output / "sample.json").read_text())["memory_profile"], "pi3-low")
             with self.assertRaisesRegex(ValueError, "ARM64 and KVM"):
                 sample_context.create(image, "amd64", "kvm", directory / "other", "testrun123", True)
@@ -347,6 +348,21 @@ class FleetSample(unittest.TestCase):
                 sample_context.create(image, "amd64", "tcg", output, "testrun123")
             with self.assertRaises(ValueError):
                 sample_context.create(image, "amd64", "kvm", directory / "other", "../../bad")
+
+    def test_arm64_local_host_is_used_for_native_tcg_only(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(sample_context.subprocess, "run"):
+            directory = Path(temporary)
+            image = directory / "fixture.qcow2"
+            image.write_bytes(b"fixture")
+            output = directory / "sample"
+            sample_context.create(image, "arm64", "tcg", output, "testrun123", local_host="arm64")
+            compose = (output / "docker-compose.local.yml").read_text()
+            self.assertIn("platform: linux/arm64", compose)
+            self.assertNotIn("/dev/kvm", compose)
+            self.assertTrue((output / "Dockerfile.local").read_text().startswith("ARG BALENA_ARCH=aarch64\n"))
+            with self.assertRaisesRegex(ValueError, "only support ARM64 TCG"):
+                sample_context.create(image, "amd64", "tcg", directory / "other", "testrun123",
+                                      local_host="arm64")
 
 
 if __name__ == "__main__":

@@ -35,19 +35,13 @@ jobs:
           sed "s/%%BALENA_ARCH%%/$BALENA_ARCH/g" Dockerfile.anyvm.template > /tmp/anyvm.Dockerfile
           docker build -f /tmp/anyvm.Dockerfile -t anyvm-balena:contract .
           test "$(docker image inspect -f '{{.Architecture}}' anyvm-balena:contract)" = "$IMAGE_ARCH"
-      - name: Check the fixed APT packages
-        run: |
-          docker run --rm -i --network none --entrypoint /bin/sh \
-            anyvm-balena:contract -eu <<'SH'
-          for package in apt libapt-pkg6.0t64; do
-            version=$(dpkg-query -W --showformat='${Version}' "$package")
-            dpkg --compare-versions "$version" ge 2.8.4ubuntu0.1
-          done
-          grep -q '^URIs: https://' /etc/apt/sources.list.d/ubuntu.sources
-          ! grep -q '^URIs: .*http://' /etc/apt/sources.list.d/ubuntu.sources
-          SH
+      - name: Check the QEMU and APT security floors
+        run: >-
+          docker run --rm --network none --read-only --entrypoint /bin/sh
+          anyvm-balena:contract /opt/balena-anyvm/install-anyvm-packages.sh --check
       - run: |
-          docker run --rm -i --network none --entrypoint python3 \
+          docker run --rm -i --network none --read-only --volume /data \
+            --cap-drop ALL --security-opt no-new-privileges:true --entrypoint python3 \
             anyvm-balena:contract - < tests/upstream_contract.py
       - name: Probe tagged AnyVM headless interface
         if: matrix.balena_arch == 'amd64'

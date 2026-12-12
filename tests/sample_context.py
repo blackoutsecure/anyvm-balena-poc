@@ -14,17 +14,20 @@ from prepare_guest import digest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def create(image, architecture, acceleration, output, run_id, pi3_low_memory=False):
+def create(image, architecture, acceleration, output, run_id, pi3_low_memory=False,
+           local_host="amd64"):
     if not re.fullmatch(r"[a-z0-9]{8,32}", run_id):
         raise ValueError("run ID must contain 8–32 lowercase letters or digits")
     if pi3_low_memory and (architecture != "arm64" or acceleration != "kvm"):
         raise ValueError("the Pi 3 low-memory profile requires ARM64 and KVM")
+    if acceleration == "tcg" and local_host == "arm64" and architecture != "arm64":
+        raise ValueError("ARM64 hosts only support ARM64 TCG guests")
     image = image.resolve(strict=True)
     if output.exists():
         raise FileExistsError(f"refusing to overwrite {output}")
     output.mkdir(parents=True)
     for relative in (
-        "container/anyvm.py", "container/anyvm_catalog.py",
+        "container/anyvm.py", "container/anyvm_catalog.py", "container/install-anyvm-packages.sh",
         "scripts/qmp-command.py", "scripts/anyvm-health.py",
         "tests/fixture_bootstrap.py",
     ):
@@ -45,8 +48,10 @@ def create(image, architecture, acceleration, output, run_id, pi3_low_memory=Fal
         'ENTRYPOINT ["/usr/bin/python3", "/opt/anyvm-acceptance/bootstrap.py"]\n'
     )
     (output / "Dockerfile.anyvm.template").write_text(template)
-    host = "amd64" if acceleration == "tcg" else ("amd64" if architecture == "amd64" else "aarch64")
-    (output / "Dockerfile.local").write_text(template.replace("%%BALENA_ARCH%%", host))
+    host = architecture if acceleration == "kvm" else local_host
+    (output / "Dockerfile.local").write_text(
+        template.replace("%%BALENA_ARCH%%", "aarch64" if host == "arm64" else "amd64")
+    )
     guest_arch = "x86_64" if architecture == "amd64" else "aarch64"
     volume = "anyvm-sample-" + run_id
     container_memory = "640m" if pi3_low_memory else "1536m"
@@ -94,7 +99,7 @@ volumes:
 '''
     (output / "docker-compose.yml").write_text(compose)
     (output / "docker-compose.local.yml").write_text(
-        compose.replace("  anyvm-sample:\n", "  anyvm-sample:\n    platform: linux/amd64\n", 1)
+        compose.replace("  anyvm-sample:\n", f"  anyvm-sample:\n    platform: linux/{host}\n", 1)
         .replace("dockerfile: Dockerfile.anyvm.template", "dockerfile: Dockerfile.local")
     )
     device_type = "generic-amd64" if architecture == "amd64" else "raspberrypi3-64"
@@ -137,9 +142,11 @@ def main():
     parser.add_argument("--run-id", default=uuid.uuid4().hex)
     parser.add_argument("--pi3-low-memory", action="store_true",
                         help="use the experimental 384 MiB guest/640 MiB container profile")
+    parser.add_argument("--local-host", choices=("amd64", "arm64"), default="amd64",
+                        help="Docker host architecture for local TCG (default: amd64)")
     args = parser.parse_args()
     create(args.image, args.architecture, args.acceleration, args.output, args.run_id,
-           args.pi3_low_memory)
+           args.pi3_low_memory, args.local_host)
 
 
 if __name__ == "__main__":

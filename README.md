@@ -14,29 +14,18 @@ official balena or AnyVM product, universal OS installer, or production-ready
 appliance. Its public marketplace listing is an unsupported community preview;
 a completed review or endorsement is not implied.
 
-> **Security warning:** The pinned Ubuntu 24.04 QEMU package is reported
-> vulnerable to [CVE-2026-3886](https://ubuntu.com/security/CVE-2026-3886),
-> which Ubuntu rates high for potential VM escape. The adapter replaces the
-> pinned launcher's virtio graphics with standard VGA on x86 or `ramfb` on
-> ARM64 and rejects unexpected virtio graphics devices or properties in the
-> validated command. This reduces exposure; it does **not** patch QEMU or
-> establish a security boundary. Do not run guests on production or sensitive
-> devices while the issue remains unresolved.
->
-> Version 0.1.5 upgrades APT and its library to Ubuntu's fixed
-> `2.8.4ubuntu0.1` for
-> [CVE-2026-109518](https://ubuntu.com/security/notices/USN-8996-1). Packages
-> are obtained during the build from signed HTTPS Ubuntu sources with redirects
-> and retries disabled; the App does not install packages at runtime. These
-> measures are not a complete vulnerability or license review.
+> **Security:** The v0.1.9 source candidate pins Debian Trixie QEMU
+> `1:10.0.13+ds-0+deb13u1`, fixed for
+> [CVE-2026-3886](https://security-tracker.debian.org/tracker/CVE-2026-3886).
+> The selected balenaHub v0.1.6 release and other Ubuntu-based builds still
+> contain [affected QEMU packages](https://ubuntu.com/security/CVE-2026-3886).
+> The adapter replaces virtio graphics with standard VGA on x86 or `ramfb`
+> on ARM64; this reduces exposure but does not patch older builds. Do not
+> run guests on production or sensitive devices.
 
-> **Compatibility:** The graphics change can affect existing guest images.
-> Existing profiles reuse their volumes with the new virtual graphics. Back up
-> the entire volume and validate a copy before upgrading. With version 0.1.5,
-> a disposable Debian/amd64 fixture passed on one generic-amd64 device with
-> KVM. A Debian/arm64 fixture also passed on one Raspberry Pi 3 with a
-> test-only low-memory profile and a reported undervoltage. FreeBSD/amd64
-> results predate the change; other guests and hardware still need validation.
+> **Compatibility:** QEMU and UEFI changes can affect existing guests. Back
+> up the entire data volume and validate a copy before upgrading; the
+> adapter does not migrate existing guest overlays or UEFI variables.
 
 [![Deploy with balena](https://www.balena.io/deploy.svg)](https://dashboard.balena-cloud.com/deploy?repoUrl=https%3A%2F%2Fgithub.com%2Fblackoutsecure%2Fanyvm-balena-poc)
 
@@ -46,9 +35,8 @@ Both links build the repository's current source for the selected balena fleet;
 they do not install or include a guest. The ARM64 link requests Generic AARCH64
 as the default device type; verify the selection and use a separate ARM64 fleet.
 Review the instructions below before deploying. The service remains disabled
-until configured. ARM64 remains experimental; one Raspberry Pi 3 KVM sample
-was tested with the updated graphics and a low-memory profile. The listed
-ARM64 device types remain unvalidated.
+until configured. ARM64 remains experimental; the older Raspberry Pi 3
+KVM sample used a low-memory profile and did not test the current runtime.
 
 ## How it works
 
@@ -91,9 +79,9 @@ for the chosen fleet.
 The public listing is still on [v0.1.6](https://dashboard.balena-cloud.com/apps/2435655/releases/4563656).
 [v0.1.7](https://dashboard.balena-cloud.com/apps/2435655/releases/4577226) is a
 built draft, not the selected public release. A source deployment from `main`
-uses the source revision at deployment time. The v0.1.8 source candidate replaces
-executable interception with the native headless command interface; it is not
-a published balena release.
+uses the source revision at deployment time. The v0.1.9 source candidate
+keeps AnyVM's native headless interface and replaces the Ubuntu-based runtime.
+It is not the selected balenaHub release.
 
 * Icon: [PNG](logo.png) · [earlier vector concept](logo.svg)
 * Banner: [PNG](assets/marketplace-banner.png) · [SVG source](assets/marketplace-banner.svg)
@@ -103,7 +91,12 @@ in the same directory as the SVG.
 
 ## What works today
 
-The local v0.1.8 direct-launch candidate passed the Debian 13/ARM64 fixture
+The Debian QEMU 10.0.13 development build passed Debian 13/ARM64 boot, HTTP
+readiness, clean shutdown, restart and independent volume restore under
+TCG on an ARM64 Docker host. The preview workflow also checks paused
+emulators on both architectures; those checks are not guest or device tests.
+
+The Ubuntu-based v0.1.8 direct-launch candidate passed the Debian 13/ARM64 fixture
 under native-ARM64-host TCG: HTTP identity/readiness, clean shutdown, a second
 boot with a clean-stop marker, and an independent stopped-volume restore.
 This is a local container test, not balena hardware acceptance.
@@ -191,9 +184,9 @@ and restore, and the overlay can grow as the guest writes data. The guest still
 needs its own updates and security maintenance.
 
 No separate AnyVM or QEMU installation on balenaOS is required: the service
-uses an architecture-specific pinned AnyVM container image with QEMU and a
-checksum-verified AnyVM launcher. balena still builds and deploys that container,
-and downloads the guest image on first use; this is not a zero-download or
+builds an architecture-specific Debian container with QEMU and a
+checksum-verified AnyVM launcher. balena deploys that container, and the
+adapter downloads the guest image on first use; this is not a zero-download or
 zero-dependency setup. The guest must already provide the required readiness
 service and configuration, or the operator must provision them beforehand.
 The optional hello-world example is never installed automatically.
@@ -210,12 +203,26 @@ guest agent or additional daemon is added.
 [AnyVM](https://github.com/anyvm-org/anyvm) supplies guest-specific machine,
 CPU, disk and firmware selection through its public
 [CLI](https://anyvm.org/docs/cli.html). The catalog links existing upstream
-OS-builder repositories; this App does not fork or reimplement them. The pinned
-upstream container supplies emulators and firmware. Its SSH/automatic-sharing
-entrypoint is deliberately bypassed. Adding upstream NFS, sync, desktop or
-tunnel helpers would expand dependencies without helping this headless profile.
-The inherited image still contains upstream packages; that is not a minimal
-or completely reviewed dependency closure.
+OS-builder repositories; this App does not fork or reimplement them.
+The image uses digest-pinned Debian Trixie slim. Its
+[package installer](container/install-anyvm-packages.sh) pins and verifies the
+QEMU and EDK II firmware package sources and versions, and requires APT 3.0.4+
+for [CVE-2026-109518](https://security-tracker.debian.org/tracker/CVE-2026-109518).
+It bootstraps the CA bundle from the signed Debian archive, then applies
+available base-package updates and installs runtime packages over HTTPS,
+with retries and redirects disabled. No packages are installed at runtime.
+The shared runtime packages are CA certificates, Python 3, QEMU utilities and
+ARM emulators, ARM64 UEFI, iPXE virtual NIC ROMs, and SeaBIOS for the `ramfb`
+VGA ROM. AMD64 adds x86, POWER and RISC-V emulators and their firmware. ARM64
+only supports native ARM64 guests. APT does not install recommended extras; the
+App does not include the upstream SSH/sharing entrypoint or desktop helpers.
+Transitive packages are not fully pinned. See
+`/opt/balena-anyvm/installed-packages.txt` for the actual image inventory;
+it is not an SBOM or a full dependency audit. Compared with the Ubuntu-based
+v0.1.7 image, installed package counts fell from 191 to 148 on AMD64 and
+from 191 to 142 on ARM64. Summed Debian `Installed-Size` fell from 1,068,700
+to 901,482 KiB on AMD64 and from 1,089,139 to 708,301 KiB on ARM64; these
+are package estimates, not transfer or guest disk sizes.
 
 balena's [runtime contract](https://docs.balena.io/learn/develop/runtime/) and
 [Compose reference](https://docs.balena.io/reference/supervisor/docker-compose/)
@@ -577,8 +584,8 @@ removes HMP and skips upstream boot probes; that path is not reproduced.
 Its IDE driver can also need unsafe flush handling. Neither guest's catalog
 entry means those mechanisms or durable storage have been accepted.
 
-**PMU caveat:** the tested AMD64 compatibility shim removes only upstream's
-`pmu=off` from `-cpu host` because the pinned QEMU 8.2.2 exited on the tested
+**PMU caveat:** the AMD64 compatibility shim removes only upstream's
+`pmu=off` from `-cpu host` because the earlier QEMU 8.2.2 exited on the tested
 LBR-capable balena host. It leaves QEMU's PMU default; do not interpret the
 blocked `--enable-pmu` option as enforced PMU isolation or verified profiling
 support. Other upstream CPU features are preserved.
@@ -658,7 +665,7 @@ fleet. balenaCloud builds the same repository source for that fleet.
 
 The Deploy with balena dialog may also show unlisted types, including unsupported
 32-bit devices; choose only a suitable listed candidate. The shared Compose
-file and balena Dockerfile template choose the pinned AnyVM container for its
+file and balena Dockerfile template choose the pinned Debian base for its
 architecture. When `ANYVM_GUEST_ARCH` is unset, the adapter selects its native
 container architecture, built for the selected balena fleet; it does not trust
 a guest-architecture variable supplied by the image. The profile helper can set
@@ -810,9 +817,9 @@ probes the SHA-256-pinned v0.7.9 launcher offline for a private
 headless command and rejection of an incorrect image digest. It does not boot a
 guest or replace the adapter.
 
-The v0.1.8 source candidate replaces interception with the tagged public
-interface. Preserve these App contracts when evaluating further upstream
-features:
+Since v0.1.8, the adapter uses the tagged public interface without
+intercepting executables. Preserve these App contracts when evaluating further
+upstream features:
 
 * Preserve verified HTTPS acquisition, persistent overlays, profile and volume
   protections; upstream checks apply to a supplied local image.
@@ -877,7 +884,8 @@ pinned, checksum-verified Debian 13 AMD64 and ARM64 cloud images with the
 repository's optional Python hello-world service. It exercises boot, the
 readiness and `/hello` responses, clean powerdown, restart, and a stopped-volume
 backup restored into a separate volume. Both guests use explicit TCG on the
-AMD64 runner; this does not prove KVM or physical ARM64 support.
+matching native runner architecture; this does not prove KVM or balena
+hardware compatibility.
 
 In [this run](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/47884610228),
 both fixtures passed the complete lifecycle with version 0.1.5's graphics. An
@@ -904,8 +912,9 @@ dependencies of the production adapter.
 The runner also needs Docker Compose, Python 3 and OpenSSL. The fleet workflow
 downloads balena CLI 25.2.46 over HTTPS and verifies its pinned SHA-256.
 
-To reproduce the guest test on an AMD64 Linux Docker host, choose `amd64` or
-`arm64` for `ARCH` and use a temporary directory the Docker daemon can mount:
+To reproduce the guest test on a Linux Docker host, set `ARCH` to the host's
+`amd64` or `arm64` architecture. Use a temporary directory the Docker daemon
+can mount:
 
 ```sh
 ARCH=amd64
@@ -916,7 +925,7 @@ docker run --rm --mount "type=bind,src=$PWD,dst=/repo,readonly" \
   anyvm-acceptance-tools:local python3 /repo/tests/prepare_guest.py \
   --architecture "$ARCH" --output /out/guest.qcow2
 python3 tests/sample_context.py --image "$WORKDIR/guest.qcow2" \
-  --architecture "$ARCH" --acceleration tcg --run-id localexample01 \
+  --architecture "$ARCH" --acceleration tcg --local-host "$ARCH" --run-id localexample01 \
   --output "$WORKDIR/sample"
 python3 tests/local_acceptance.py --context "$WORKDIR/sample" \
   --run-id localexample01 --timeout 1200
@@ -986,6 +995,7 @@ tracked an unchanged fleet target; verify that its original service is healthy.
 Do not remove unrelated volumes. A sample release is for an isolated test,
 not a production guest.
 
-The bundled runtime uses AnyVM v0.7.9 and an architecture-specific pinned
-upstream container. Review all licenses and generate an SBOM before
-redistribution; this preview does not declare a new project license.
+The image includes the AnyVM v0.7.9 MIT notice and the Debian packages'
+individual notices under `/usr/share/doc`. Before redistribution, review the
+complete inventory, applicable source obligations and SBOM. The adapter code
+does not yet have a declared redistribution license.
