@@ -35,8 +35,9 @@ Both links build the repository's current source for the selected balena fleet;
 they do not install or include a guest. The ARM64 link requests Generic AARCH64
 as the default device type; verify the selection and use a separate ARM64 fleet.
 Review the instructions below before deploying. The service remains disabled
-until configured. ARM64 remains experimental; the older Raspberry Pi 3
-KVM sample used a low-memory profile and did not test the current runtime.
+until configured. ARM64 remains experimental; the Raspberry Pi 3 KVM test
+used a non-default low-memory profile and reported undervoltage. It does not
+validate the listed ARM64 device types.
 
 ## How it works
 
@@ -91,10 +92,25 @@ in the same directory as the SVG.
 
 ## What works today
 
-The Debian QEMU 10.0.13 development build passed Debian 13/ARM64 boot, HTTP
-readiness, clean shutdown, restart and independent volume restore under
-TCG on an ARM64 Docker host. The preview workflow also checks paused
-emulators on both architectures; those checks are not guest or device tests.
+The Debian QEMU 10.0.13 candidate passed [boot, readiness, clean shutdown,
+restart and independent volume restore](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/48985055630)
+for Debian 13 on native AMD64 and ARM64 hosted runners using TCG. The separate
+[preview checks](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/48985055671)
+verified the architecture-specific packages and paused emulators, not KVM
+or guest boot.
+
+The QEMU 10.0.13 runtime also passed Debian 13/AMD64 boot, HTTP readiness and
+a clean KVM restart on one disposable generic-amd64 device. The
+[test draft](https://dashboard.balena-cloud.com/apps/2434042/releases/4577342)
+was not promoted; the device's original release and pin were restored.
+A Debian 13/ARM64 fixture passed the same boot and restart checks under KVM on
+one Raspberry Pi 3 64-bit device using a
+[separate draft](https://dashboard.balena-cloud.com/apps/2434371/releases/4577345).
+The Pi used the test-only 384 MiB guest and 640 MiB container limits, with
+the 256 MiB available-memory floor retained and an explicit undervoltage
+override. This is not a safe power baseline or validation of stock limits.
+These trials preceded the final base-package updates and did not test guest
+volume upgrades or restores on hardware.
 
 The Ubuntu-based v0.1.8 direct-launch candidate passed the Debian 13/ARM64 fixture
 under native-ARM64-host TCG: HTTP identity/readiness, clean shutdown, a second
@@ -120,9 +136,8 @@ Debian 13/amd64 fixture reached HTTP readiness before and after a managed
 KVM service restart on one generic-amd64 device and reported a clean previous
 shutdown. The matching Pi 3 trial stopped before deployment: available memory
 was below the test-only 256 MiB preflight floor, even with the low-memory
-profile and undervoltage override. That is not an ARM64 guest boot failure;
-it leaves the v0.7.9 ARM64 hardware result unverified. Other physical results
-below used v0.7.8 unless stated otherwise.
+profile and undervoltage override. That was a preflight rejection, not a guest
+boot failure. Other physical results below used v0.7.8 unless stated otherwise.
 
 Before version 0.1.5 changed graphics, one pre-provisioned FreeBSD/amd64 guest
 booted and persisted through three service restarts on one disposable
@@ -985,6 +1000,8 @@ it restores and pins the original release instead of silently following the
 changed target. If it observes another pin change before rollback, it refuses
 to overwrite it. Do not change the device or fleet target concurrently: these
 checks cannot eliminate races with other operators.
+The release check retries an interrupted status read within its deadline;
+it does not repeat the pin or restart command.
 
 Cancellation, lost connectivity or runner termination can interrupt rollback.
 Record the printed original commit and policy before testing. If recovery is

@@ -17,12 +17,18 @@ TARGETS = {
 }
 
 
+class BalenaCommandError(RuntimeError):
+    def __init__(self, command, returncode, detail):
+        super().__init__(f"balena {command} failed ({returncode}): {detail}")
+        self.detail = detail
+
+
 def balena(*arguments, timeout=90, capture=True, check=True):
     result = subprocess.run(["balena", *arguments], text=True, capture_output=capture,
                             timeout=timeout)
     if check and result.returncode:
         detail = (result.stderr or "").strip() if capture else ""
-        raise RuntimeError(f"balena {arguments[0]} failed ({result.returncode}): {detail}")
+        raise BalenaCommandError(arguments[0], result.returncode, detail)
     return result
 
 
@@ -99,14 +105,25 @@ def preflight(fleet, uuid, allow_undervoltage=False, pi3_low_memory=False):
 
 def wait_release(uuid, commit, timeout):
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        device = data("device", uuid)
-        if (device.get("is_online") and device.get("commit") == commit
-                and device.get("update_status") == "done"
-                and device.get("overall_status") == "operational"):
-            return device
-        time.sleep(10)
-    raise TimeoutError(f"device did not reach release {commit} within {timeout}s")
+    last_error = None
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            device = json.loads(balena("device", uuid, "--json", timeout=min(90, remaining)).stdout)
+        except BalenaCommandError as error:
+            if error.detail.splitlines()[:1] != ["fetch failed"]:
+                raise
+            last_error = error
+        except subprocess.TimeoutExpired as error:
+            last_error = error
+        else:
+            if (device.get("is_online") and device.get("commit") == commit
+                    and device.get("update_status") == "done"
+                    and device.get("overall_status") == "operational"):
+                return device
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(10, remaining))
+    raise TimeoutError(f"device did not reach release {commit} within {timeout}s") from last_error
 
 
 def wait_marker(uuid, run_id, boot, previous_clean, timeout):

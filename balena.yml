@@ -32,10 +32,10 @@ post-provisioning: |-
 
   **ARM64:** [Deploy to a separate ARM64 fleet](https://dashboard.balena-cloud.com/deploy?repoUrl=https%3A%2F%2Fgithub.com%2Fblackoutsecure%2Fanyvm-balena-poc&defaultDeviceType=generic-aarch64)
   and verify the selected device type. This App's balenaHub device list reflects
-  its AMD64 default; the same source also builds for ARM64. A previous
-  Ubuntu-based test booted Debian under KVM on one low-memory Raspberry Pi 3
-  reporting undervoltage. This is not validation of the Debian-based runtime
-  on ARM64 hardware.
+  its AMD64 default; the same source also builds for ARM64. A disposable
+  Debian guest booted and restarted under KVM on one Raspberry Pi 3 with
+  non-default memory limits and an explicit undervoltage override. This
+  does not validate stock resource limits or the listed ARM64 device types.
 
   Native guests need usable `/dev/kvm`, sufficient memory and storage, and a
   reviewed architecture-matching qcow2 with guest readiness configured. A

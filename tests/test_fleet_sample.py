@@ -115,6 +115,35 @@ class FleetSample(unittest.TestCase):
                         balena_sample.restore(FLEET, DEVICE, original, trial, 1)
                 command.assert_called_once_with("device", "pin", DEVICE, "old-commit", capture=False)
 
+    def test_rollback_verification_retries_transport_errors_without_repinning(self):
+        original = {"pin": 10, "commit": "old-commit", "fleet_commit": "fleet-commit"}
+        result = subprocess.CompletedProcess([], 0, stdout=json.dumps(current_device()))
+        with patch.object(balena_sample, "data", return_value={"is_pinned_on__release": {"__id": 20}}):
+            with patch.object(balena_sample, "balena", side_effect=[
+                None, balena_sample.BalenaCommandError("device", 1, "fetch failed\nCLI help"),
+                subprocess.TimeoutExpired(["balena", "device"], 90), result,
+            ]) as command, patch.object(balena_sample.time, "sleep"):
+                balena_sample.restore(FLEET, DEVICE, original, {"id": 20}, 120)
+        arguments = [call.args for call in command.call_args_list]
+        self.assertEqual(arguments[0], ("device", "pin", DEVICE, "old-commit"))
+        self.assertEqual(arguments[1:], [("device", DEVICE, "--json")] * 3)
+
+    def test_release_verification_does_not_retry_permanent_cli_errors(self):
+        error = balena_sample.BalenaCommandError("device", 1, "not authorized")
+        with patch.object(balena_sample, "balena", side_effect=error) as command:
+            with self.assertRaisesRegex(balena_sample.BalenaCommandError, "not authorized"):
+                balena_sample.wait_release(DEVICE, "old-commit", 90)
+        command.assert_called_once()
+
+    def test_release_verification_preserves_transport_error_at_deadline(self):
+        error = balena_sample.BalenaCommandError("device", 1, "fetch failed")
+        with patch.object(balena_sample, "balena", side_effect=error) as command:
+            with patch.object(balena_sample.time, "monotonic", side_effect=[0, 1, 2, 2]):
+                with self.assertRaises(TimeoutError) as failure:
+                    balena_sample.wait_release(DEVICE, "old-commit", 2)
+        command.assert_called_once_with("device", DEVICE, "--json", timeout=1)
+        self.assertIs(failure.exception.__cause__, error)
+
     def test_acceptance_marker_is_scoped_to_the_current_run(self):
         logs = ('[Logs] [anyvm-sample] SAMPLE_ACCEPTANCE {"run":"oldrun12","boot":2,"previous_clean":true}\n'
                 '[Logs] [anyvm-sample] login: SAMPLE_ACCEPTANCE {"run":"newrun12","boot":1,"previous_clean":null}\n')
