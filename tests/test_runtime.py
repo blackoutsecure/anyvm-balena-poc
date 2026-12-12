@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -31,17 +32,173 @@ def settings(**overrides):
 
 def upstream_arguments():
     return [
-        "-chardev", "socket,id=serial0,host=127.0.0.1,port=7000,server=on,wait=off",
-        "-serial", "mon:stdio",
+        "-chardev", "file,id=serial0,path=/data/runtime/freebsd/freebsd-custom.serial.log",
+        "-serial", "chardev:serial0",
         "-machine", "pc,accel=kvm,hpet=off",
         "-cpu", "host,kvm=on,+invtsc,pmu=off",
-        "-netdev", "user,id=net0,hostfwd=tcp:192.168.1.2:10022-:22",
-        "-monitor", "tcp:127.0.0.1:4444,server,nowait,nodelay",
+        "-netdev", "user,id=net0,ipv6=off",
+        "-monitor", "none",
+        "-qmp", "unix:/data/qmp.sock,server=on,wait=off",
         "-display", "none",
     ]
 
 
 class RuntimeContract(unittest.TestCase):
+    def test_native_headless_command_is_validated_before_direct_launch(self):
+        cfg = runtime.config(settings())
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            args = upstream_arguments()
+            args[args.index("-qmp") + 1] = f"unix:{data}/qmp.sock,server=on,wait=off"
+            command = ["/usr/bin/qemu-system-x86_64"] + args
+            result = subprocess.CompletedProcess([], 0, "upstream log\n" + json.dumps({"qemu": command}), "")
+            with patch.object(runtime.subprocess, "run", return_value=result) as run:
+                normalized = runtime.qemu_command(cfg, data / "disk.qcow2", {}, data)
+            self.assertEqual(normalized[0], command[0])
+            self.assertNotIn("-chardev", normalized)
+            self.assertEqual(normalized[normalized.index("-serial") + 1], "stdio")
+            cli = run.call_args.args[0]
+            self.assertIn("--dry-run", cli)
+            for flag in ("--serial", "--mon", "--ssh-port", "--vnc"):
+                self.assertEqual(cli[cli.index(flag) + 1], "off")
+            self.assertNotIn("--console", cli)
+            for bad in (
+                ["/tmp/unreviewed-qemu"] + args,
+                ["/usr/bin/qemu-system-aarch64"] + args,
+                [],
+            ):
+                result.stdout = json.dumps({"qemu": bad})
+                with patch.object(runtime.subprocess, "run", return_value=result):
+                    with self.assertRaisesRegex(ValueError, "pinned system emulator"):
+                        runtime.qemu_command(cfg, data / "disk.qcow2", {}, data)
+            result.returncode, result.stderr = 1, "firmware is missing"
+            with patch.object(runtime.subprocess, "run", return_value=result):
+                with self.assertRaisesRegex(RuntimeError, "firmware is missing"):
+                    runtime.qemu_command(cfg, data / "disk.qcow2", {}, data)
+
+    def test_seed_is_verified_and_locked_to_profile(self):
+        digest = hashlib.sha512(b"seed").hexdigest()
+        cfg = runtime.config(settings(ANYVM_SEED_PATH="/run/anyvm-seed/config.iso",
+                                      ANYVM_SEED_SHA512=digest))
+        cli = runtime.launch_command(cfg, Path("/data/disk.qcow2"))
+        self.assertEqual(cli[cli.index("--seed") + 1], cfg["seed"])
+        for overrides in (
+            {"ANYVM_SEED_PATH": "/data/disk.qcow2", "ANYVM_SEED_SHA512": digest},
+            {"ANYVM_SEED_PATH": "/run/anyvm-seed/../host.iso", "ANYVM_SEED_SHA512": digest},
+            {"ANYVM_SEED_PATH": "/run/anyvm-seed/config.iso"},
+            {"ANYVM_SEED_SHA512": digest},
+        ):
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                runtime.config(settings(**overrides))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            seed = root / "seed.iso"
+            seed.write_bytes(b"seed")
+            runtime.verify_seed(dict(cfg, seed=str(seed)), root)
+            seed.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                runtime.verify_seed(dict(cfg, seed=str(seed)), root)
+            link = root / "link.iso"
+            link.symlink_to(seed)
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                runtime.verify_seed(dict(cfg, seed=str(link)), root)
+            data = root / "data"
+            data.mkdir()
+            plain = runtime.config(settings())
+            (data / "profile.json").write_text(json.dumps({key: plain[key] for key in ("os", "release", "sha512", "size")}))
+            (data / "disk.qcow2").write_bytes(b"sentinel")
+            with patch.object(runtime, "verify_seed"):
+                with self.assertRaisesRegex(ValueError, "profile changed"):
+                    runtime.prepare(cfg, data)
+            self.assertEqual((data / "disk.qcow2").read_bytes(), b"sentinel")
+
+    def test_dry_run_firmware_is_persistent_and_cannot_escape_state(self):
+        cfg = runtime.config(settings())
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            path = data / "runtime/freebsd/vars.fd"
+            args = ["-drive", f"if=pflash,format=raw,file={path}"]
+            runtime.prepare_firmware(args, cfg, data)
+            self.assertEqual(path.stat().st_size, 4 * 1024**2)
+            path.write_bytes(b"persistent variables")
+            runtime.prepare_firmware(args, cfg, data)
+            self.assertEqual(path.read_bytes(), b"persistent variables")
+            outside = data / "outside.fd"
+            with self.assertRaisesRegex(ValueError, "runtime directory"):
+                runtime.prepare_firmware(["-drive", f"if=pflash,format=raw,file={outside}"], cfg, data)
+            path.unlink()
+            path.symlink_to(outside)
+            with self.assertRaisesRegex(ValueError, "runtime directory"):
+                runtime.prepare_firmware(args, cfg, data)
+            self.assertFalse(outside.exists())
+            escaped = data / "escaped"
+            escaped.mkdir()
+            linked = data / "linked"
+            linked.mkdir()
+            (linked / "runtime").symlink_to(escaped, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "runtime directory"):
+                runtime.prepare_firmware(
+                    ["-drive", f"if=pflash,format=raw,file={linked}/runtime/vars.fd"], cfg, linked
+                )
+            self.assertEqual(list(escaped.iterdir()), [])
+
+    def test_incomplete_firmware_copy_is_not_reused_after_restart(self):
+        cfg = runtime.config(settings(ANYVM_GUEST_ARCH="aarch64"))
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            path = data / "runtime/freebsd/vars.fd"
+            template = data / "template.fd"
+            template.write_bytes(b"firmware template")
+            args = ["-drive", f"if=pflash,format=raw,file={path}"]
+
+            def interrupted_copy(source, target):
+                target.write(source.read(4))
+                raise OSError("interrupted firmware copy")
+
+            with patch.dict(runtime.FIRMWARE, aarch64=("../unused", template)):
+                with patch.object(runtime.shutil, "copyfileobj", side_effect=interrupted_copy):
+                    with self.assertRaisesRegex(OSError, "interrupted firmware copy"):
+                        runtime.prepare_firmware(args, cfg, data)
+                self.assertEqual(list(path.parent.iterdir()), [])
+                runtime.prepare_firmware(args, cfg, data)
+            self.assertEqual(path.read_bytes(), template.read_bytes())
+
+    def test_reference_commands_are_offline_and_do_not_export_credentials(self):
+        helper = [sys.executable, str(ROOT / "scripts/anyvm-profile.py")]
+        env = dict(os.environ, **{
+            "BALENA_DEVICE_TYPE": "raspberrypi3-64",
+            "BALENA_API_KEY": "fixture-only",
+            "BALENA_SUPERVISOR_API_KEY": "fixture-only",
+            "CUSTOM_SECRET": "fixture-only",
+        })
+        result = subprocess.run(helper + ["--balena-context"], env=env,
+                                capture_output=True, text=True, check=True)
+        context = json.loads(result.stdout)
+        self.assertEqual(context.get("BALENA_DEVICE_TYPE"), "raspberrypi3-64")
+        self.assertNotIn("BALENA_API_KEY", context)
+        self.assertNotIn("BALENA_SUPERVISOR_API_KEY", context)
+        self.assertNotIn("CUSTOM_SECRET", context)
+        variables = json.loads(subprocess.run(helper + ["--variables", "--json"],
+                               capture_output=True, text=True, check=True).stdout)
+        self.assertIn("ANYVM_SEED_PATH", variables)
+        self.assertNotIn("ANYVM_QEMU_ARGS", variables)
+        guests = json.loads(subprocess.run(helper + ["--list", "--json", "--acceleration", "tcg"],
+                            capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(guests["reactos"]["architectures"], ["i386"])
+        self.assertTrue(guests["riscos"]["blocked"])
+        self.assertEqual(guests["riscos"]["architectures"], [])
+
+    def test_architecture_aliases_and_implicit_management_forward_rejection(self):
+        for alias, expected in (("arm64", "aarch64"), ("amd64", "x86_64")):
+            with self.subTest(alias=alias):
+                self.assertEqual(runtime.config(settings(ANYVM_GUEST_ARCH=alias))["arch"], expected)
+        self.assertEqual(runtime.config(settings(ANYVM_OS="reactos", ANYVM_GUEST_ARCH="i386",
+                                               ANYVM_ACCELERATION="tcg"))["arch"], "i386")
+        args = upstream_arguments()
+        args[args.index("-netdev") + 1] += ",hostfwd=tcp:127.0.0.1:10022-:22"
+        with self.assertRaisesRegex(ValueError, "implicit network forwards"):
+            runtime.normalize_qemu(args, {})
+
     def test_emulation_is_explicit_and_keeps_resource_limits(self):
         with self.assertRaises(ValueError):
             runtime.config(settings(ANYVM_GUEST_ARCH="riscv64"))
@@ -270,9 +427,6 @@ class RuntimeContract(unittest.TestCase):
                 popen.return_value.poll.side_effect = [None, 0, 0]
                 popen.return_value.returncode = 0
                 with patch.object(runtime, "qmp") as qmp:
-                    qmp.side_effect = lambda *_: (data / "qemu-exit.json").write_text(
-                        '{"returncode":0}'
-                    )
                     self.assertEqual(runtime.supervise(["fixture"], {}, 1, data, stop), 0)
                     qmp.assert_called_once_with("system_powerdown", data)
 
@@ -295,7 +449,8 @@ class RuntimeContract(unittest.TestCase):
         )
         self.assertEqual(
             result.stdout.splitlines(),
-            [f"{guest}\t{runtime.GUEST_NAMES[guest]}\t{', '.join(runtime.GUEST_ARCHITECTURES[guest])}"
+            [f"{guest}\t{runtime.GUEST_NAMES[guest]}\t"
+             f"{runtime.BLOCKED_GUESTS.get(guest) or ', '.join(runtime.GUEST_ARCHITECTURES[guest])}"
              for guest in runtime.GUESTS],
         )
         missing = subprocess.run([sys.executable, str(helper)], capture_output=True, text=True)

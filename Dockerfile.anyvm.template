@@ -20,14 +20,9 @@ ADD https://raw.githubusercontent.com/anyvm-org/anyvm/v0.7.9/LICENSE /opt/balena
 COPY scripts/qmp-command.py /opt/balena-anyvm/
 COPY scripts/anyvm-health.py /opt/balena-anyvm/health.py
 COPY container/anyvm.py /opt/balena-anyvm/runtime.py
+COPY container/anyvm_catalog.py /opt/balena-anyvm/
 
 RUN echo '19568a5cb63f1231e37b15c565712d12980910d8e8174424c69bc5a2b00d2c92  /opt/balena-anyvm/upstream.py' | sha256sum --check --status \
-    && mkdir -p /opt/balena-anyvm/bin \
-    && chmod 0755 /opt/balena-anyvm/runtime.py \
-    && ln -s /opt/balena-anyvm/runtime.py /opt/balena-anyvm/bin/qemu-system-x86_64 \
-    && ln -s /opt/balena-anyvm/runtime.py /opt/balena-anyvm/bin/qemu-system-aarch64 \
-    && ln -s /opt/balena-anyvm/runtime.py /opt/balena-anyvm/bin/qemu-system-riscv64 \
-    && ln -s /opt/balena-anyvm/runtime.py /opt/balena-anyvm/bin/qemu-system-ppc64 \
     && dpkg-query --showformat='${Package}=${Version}\n' --show \
        > /opt/balena-anyvm/installed-packages.txt
 
@@ -36,7 +31,7 @@ ENV ANYVM_VER=0.7.9 WORKDIR=/data
 LABEL org.opencontainers.image.title="AnyVM on balena community preview" \
       org.opencontainers.image.authors="Community-contributed by BlackOut Secure (https://blackoutsecure.app)" \
       org.opencontainers.image.source="https://github.com/blackoutsecure/anyvm-balena-poc" \
-      org.opencontainers.image.version="0.1.7" \
+      org.opencontainers.image.version="0.1.8" \
       org.opencontainers.image.licenses="NOASSERTION" \
       org.opencontainers.image.description="For review by AnyVM (https://anyvm.org/) and @neilpang; disabled by default; no guest OS bundled"
 

@@ -24,7 +24,8 @@ def create(image, architecture, acceleration, output, run_id, pi3_low_memory=Fal
         raise FileExistsError(f"refusing to overwrite {output}")
     output.mkdir(parents=True)
     for relative in (
-        "container/anyvm.py", "scripts/qmp-command.py", "scripts/anyvm-health.py",
+        "container/anyvm.py", "container/anyvm_catalog.py",
+        "scripts/qmp-command.py", "scripts/anyvm-health.py",
         "tests/fixture_bootstrap.py",
     ):
         target = output / relative

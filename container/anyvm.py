@@ -6,103 +6,30 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import signal
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from anyvm_catalog import (
+    ARCHITECTURES, BLOCKED_GUESTS, CLI_SWITCHES, CLI_VALUES,
+    EMULATED_GUEST_ARCHITECTURES, EMULATED_RELEASES, FIRMWARE,
+    GUEST_ARCHITECTURES, GUEST_ARCH_NAMES, GUEST_NAMES, GUESTS,
+    QEMU_BINARIES, READINESS_HOST_PORT, SUPPORTED_VARIABLES, UPSTREAM_VERSION,
+    canonical_arch,
+)
 
 ROOT = Path("/opt/balena-anyvm")
 DATA = Path("/data")
 STOP = threading.Event()
-ARCHITECTURES = {"x86_64": ("x86_64", "amd64"), "aarch64": ("aarch64", "arm64")}
-GUEST_NAMES = {
-    "freebsd": "FreeBSD",
-    "hardenedbsd": "HardenedBSD",
-    "hyprbsd": "HyprBSD",
-    "opnsense": "OPNsense",
-    "ghostbsd": "GhostBSD",
-    "midnightbsd": "MidnightBSD",
-    "nextbsd": "NextBSD",
-    "openbsd": "OpenBSD",
-    "netbsd": "NetBSD",
-    "dragonflybsd": "DragonFlyBSD",
-    "solaris": "Solaris",
-    "omnios": "OmniOS",
-    "openindiana": "OpenIndiana",
-    "tribblix": "Tribblix",
-    "haiku": "Haiku",
-    "ubuntu": "Ubuntu",
-    "debian": "Debian",
-    "rockylinux": "Rocky Linux",
-    "almalinux": "AlmaLinux",
-    "openeuler": "openEuler",
-    "alpine": "Alpine",
-    "blissos": "BlissOS",
-    "hurd": "GNU Hurd",
-    "plan9": "Plan 9",
-    "libernt": "LiberNT",
-    "redox": "Redox",
-}
-GUESTS = tuple(GUEST_NAMES)
-ARM64_GUESTS = frozenset((
-    "freebsd", "nextbsd", "openbsd", "netbsd", "ubuntu", "debian",
-    "rockylinux", "almalinux", "openeuler", "alpine", "libernt",
-))
-GUEST_ARCHITECTURES = {
-    guest: ("x86_64", "aarch64") if guest in ARM64_GUESTS else ("x86_64",)
-    for guest in GUESTS
-}
-EMULATED_GUEST_ARCHITECTURES = dict(GUEST_ARCHITECTURES)
-for guest in ("freebsd", "openbsd", "netbsd", "debian", "openeuler", "alpine"):
-    EMULATED_GUEST_ARCHITECTURES[guest] += ("riscv64",)
-EMULATED_GUEST_ARCHITECTURES["freebsd"] += ("powerpc64",)
-for guest in ("debian", "rockylinux", "almalinux"):
-    EMULATED_GUEST_ARCHITECTURES[guest] += ("ppc64le",)
-EMULATED_RELEASES = {
-    ("debian", "riscv64"): "13",
-    ("rockylinux", "ppc64le"): "10",
-    ("almalinux", "ppc64le"): "10",
-    ("alpine", "riscv64"): "3.24",
-}
-GUEST_ARCH_NAMES = {
-    "x86_64": "amd64", "aarch64": "arm64", "riscv64": "riscv64",
-    "powerpc64": "powerpc64", "ppc64le": "ppc64le",
-}
-QEMU_BINARIES = {
-    "x86_64": "qemu-system-x86_64", "aarch64": "qemu-system-aarch64",
-    "riscv64": "qemu-system-riscv64", "powerpc64": "qemu-system-ppc64",
-    "ppc64le": "qemu-system-ppc64",
-}
-READINESS_HOST_PORT = 18080
-ARM_FIRMWARE = "/usr/share/AAVMF/AAVMF_CODE.fd"
-ARM_VARS = "/usr/share/AAVMF/AAVMF_VARS.fd"
-RISCV_FIRMWARE = "/usr/share/qemu-efi-riscv64/RISCV_VIRT_CODE.fd"
-RISCV_VARS = "/usr/share/qemu-efi-riscv64/RISCV_VIRT_VARS.fd"
-CPU_TYPES = {
-    "x86_64": ("max", "qemu64"),
-    "aarch64": ("max", "cortex-a72", "neoverse-n1"),
-}
-NETWORK_CARDS = {
-    "x86_64": ("e1000", "e1000e", "virtio-net-pci"),
-    "aarch64": ("e1000", "virtio-net-pci"),
-}
-DISK_INTERFACES = {
-    "x86_64": ("virtio", "ide", "sata", "nvme"),
-    "aarch64": ("virtio", "nvme"),
-}
-SUPPORTED_VARIABLES = frozenset((
-    "ANYVM_ENABLE_EXPERIMENTAL", "ANYVM_OS", "ANYVM_RELEASE", "ANYVM_GUEST_ARCH",
-    "ANYVM_ACCELERATION", "ANYVM_ARM_GIC", "ANYVM_BASE_URL", "ANYVM_BASE_SHA512",
-    "ANYVM_BASE_SIZE", "ANYVM_MEMORY_MB", "ANYVM_CPUS", "ANYVM_STOP_TIMEOUT",
-    "ANYVM_READINESS_PORT", "ANYVM_READINESS_TIMEOUT", "ANYVM_FORWARD_BIND",
-    "ANYVM_FORWARD_PORTS", "ANYVM_CPU_TYPE", "ANYVM_NETWORK_CARD",
-    "ANYVM_DISK_INTERFACE", "ANYVM_ENABLE_IPV6", "ANYVM_DEBUG", "ANYVM_VER",
-))
 
 
 def choice(env, name, allowed, default=""):
@@ -161,16 +88,13 @@ def config(env):
     unsupported = sorted(key for key in env if key.startswith("ANYVM_") and key not in SUPPORTED_VARIABLES)
     if unsupported:
         raise ValueError("unsupported adapter variables: " + ", ".join(unsupported) + "; see the option mapping in the README")
-    if env.get("ANYVM_VER", "0.7.9") != "0.7.9":
-        raise ValueError("ANYVM_VER is pinned to 0.7.9; change and review the build, not a service variable")
+    if env.get("ANYVM_VER", UPSTREAM_VERSION) != UPSTREAM_VERSION:
+        raise ValueError(f"ANYVM_VER is pinned to {UPSTREAM_VERSION}; change and review the build, not a service variable")
     guest = env.get("ANYVM_OS", "freebsd")
     release = env.get("ANYVM_RELEASE", "")
     digest = env.get("ANYVM_BASE_SHA512", "")
     url = env.get("ANYVM_BASE_URL", "")
-    arch = env.get("ANYVM_GUEST_ARCH")
-    if arch is None:
-        machine = platform.machine()
-        arch = next((name for name, aliases in ARCHITECTURES.items() if machine in aliases), "")
+    arch = canonical_arch(env.get("ANYVM_GUEST_ARCH", platform.machine()))
     acceleration = env.get("ANYVM_ACCELERATION", "kvm")
     if acceleration not in ("kvm", "tcg"):
         raise ValueError("ANYVM_ACCELERATION must be kvm or explicitly opt-in tcg")
@@ -178,16 +102,17 @@ def config(env):
     parsed = urllib.parse.urlsplit(url)
     if guest not in GUESTS:
         raise ValueError("ANYVM_OS must be one of: " + ", ".join(GUESTS))
+    if guest in BLOCKED_GUESTS:
+        raise ValueError(f"{guest}: {BLOCKED_GUESTS[guest]}")
     if arch not in QEMU_BINARIES:
         raise ValueError("ANYVM_GUEST_ARCH must be one of: " + ", ".join(QEMU_BINARIES))
     catalog = GUEST_ARCHITECTURES if acceleration == "kvm" else EMULATED_GUEST_ARCHITECTURES
     if arch not in catalog[guest]:
         raise ValueError(f"{guest} is not mapped for {arch}; see the guest catalog")
-    cpu_type = choice(env, "ANYVM_CPU_TYPE", ("",) + CPU_TYPES.get(arch, ()))
-    if cpu_type and acceleration != "tcg":
+    options = {key: choice(env, variable, ("",) + values.get(arch, ()))
+               for key, variable, _, values in CLI_VALUES}
+    if options["cpu_type"] and acceleration != "tcg":
         raise ValueError("ANYVM_CPU_TYPE overrides are TCG-only; native KVM retains upstream host compatibility guards")
-    network_card = choice(env, "ANYVM_NETWORK_CARD", ("",) + NETWORK_CARDS.get(arch, ()))
-    disk_interface = choice(env, "ANYVM_DISK_INTERFACE", ("",) + DISK_INTERFACES.get(arch, ()))
     if gic not in ("host", "2", "3"):
         raise ValueError("ANYVM_ARM_GIC must be host, 2 or 3")
     if arch != "aarch64" and gic != "host":
@@ -206,16 +131,22 @@ def config(env):
             or any(c.isspace() for c in url)):
         raise ValueError("ANYVM_BASE_URL must be HTTPS without credentials, query or fragment")
     forwards(env)
+    seed = env.get("ANYVM_SEED_PATH", "")
+    seed_digest = env.get("ANYVM_SEED_SHA512", "")
+    if seed or seed_digest:
+        if (not seed.startswith("/run/anyvm-seed/") or ".." in Path(seed).parts
+                or not re.fullmatch(r"/[A-Za-z0-9_./-]+", seed)
+                or not re.fullmatch(r"[0-9a-f]{128}", seed_digest)):
+            raise ValueError("ANYVM_SEED_PATH requires a plain path under /run/anyvm-seed/ and ANYVM_SEED_SHA512")
     return {
         "os": guest,
         "release": release,
         "arch": arch,
         "acceleration": acceleration,
-        "cpu_type": cpu_type,
-        "network_card": network_card,
-        "disk_interface": disk_interface,
-        "debug": boolean(env, "ANYVM_DEBUG"),
-        "enable_ipv6": boolean(env, "ANYVM_ENABLE_IPV6"),
+        **options,
+        **{key: boolean(env, variable) for key, variable, _ in CLI_SWITCHES},
+        "seed": seed,
+        "seed_sha512": seed_digest,
         "gic": gic,
         "sha512": digest,
         "size": integer(env, "ANYVM_BASE_SIZE", "", 1, 64 * 1024**3),
@@ -243,8 +174,10 @@ def require_kvm(arch="x86_64"):
 def require_host(cfg):
     if cfg["acceleration"] == "kvm":
         require_kvm(cfg["arch"])
-    elif platform.system() != "Linux" or platform.machine() not in ARCHITECTURES["x86_64"]:
-        raise PermissionError("experimental TCG overrides are mapped only on Linux x86_64 hosts")
+    elif (platform.system() != "Linux" or
+          (canonical_arch(platform.machine()) != "x86_64"
+           and not canonical_arch(platform.machine()) == cfg["arch"] == "aarch64")):
+        raise PermissionError("TCG requires Linux x86_64 or a native Linux aarch64 guest/host pair")
     if not Path("/usr/bin", QEMU_BINARIES[cfg["arch"]]).is_file():
         raise PermissionError("the pinned image is missing the required guest emulator")
 
@@ -261,15 +194,31 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def verify_base(path, cfg):
-    if path.stat().st_size != cfg["size"]:
-        raise ValueError("base image size mismatch; state was preserved")
+def sha512_file(path):
     digest = hashlib.sha512()
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
-    if digest.hexdigest() != cfg["sha512"]:
+    return digest.hexdigest()
+
+
+def verify_base(path, cfg):
+    if path.stat().st_size != cfg["size"]:
+        raise ValueError("base image size mismatch; state was preserved")
+    if sha512_file(path) != cfg["sha512"]:
         raise ValueError("base image checksum mismatch; state was preserved")
+
+
+def verify_seed(cfg, root=Path("/run/anyvm-seed")):
+    if not cfg.get("seed"):
+        return
+    path = Path(cfg["seed"])
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or not 1 <= info.st_size <= 16 * 1024**2
+            or not path.resolve().is_relative_to(root.resolve())):
+        raise ValueError("seed must be a regular file of at most 16 MiB under /run/anyvm-seed")
+    if sha512_file(path) != cfg["seed_sha512"]:
+        raise ValueError("seed checksum mismatch; state was preserved")
 
 
 def image_info(path):
@@ -286,6 +235,7 @@ def image_info(path):
 
 
 def prepare(cfg, data=DATA):
+    verify_seed(cfg)
     base, disk, identity = (data / name for name in ("base.qcow2", "disk.qcow2", "profile.json"))
     profile = {key: cfg[key] for key in ("os", "release", "sha512", "size")}
     if cfg.get("arch", "x86_64") == "aarch64":
@@ -295,6 +245,8 @@ def prepare(cfg, data=DATA):
     for key in ("cpu_type", "network_card", "disk_interface"):
         if cfg.get(key):
             profile[key] = cfg[key]
+    if cfg.get("seed"):
+        profile["seed_sha512"] = cfg["seed_sha512"]
     if identity.exists():
         if json.loads(identity.read_text()) != profile:
             raise ValueError("profile changed; preserve this volume and use a separate reviewed volume")
@@ -303,8 +255,6 @@ def prepare(cfg, data=DATA):
     else:
         identity.write_text(json.dumps(profile, sort_keys=True) + "\n")
     if not base.exists():
-        import shutil
-
         if shutil.disk_usage(data).free < cfg["size"] + 128 * 1024**2:
             raise ValueError("insufficient free space for the approved base image")
         partial = data / "base.qcow2.part"
@@ -353,11 +303,13 @@ def normalize_qemu(args, env, data=DATA, arch="x86_64"):
         ] + forwards(env))],
     }
     expected = {
-        "-monitor": "tcp:127.0.0.1:",
-        "-serial": "mon:stdio",
-        "-chardev": "socket,id=serial0,",
+        "-monitor": "none",
+        "-serial": "chardev:serial0",
+        "-chardev": "file,id=serial0,path=",
         "-netdev": "user,id=net0,",
+        "-qmp": f"unix:{data}/qmp.sock,server=on,wait=off",
     }
+    replacements["-qmp"] = ["-qmp", expected["-qmp"]]
     seen = set()
     result = []
     acceleration = None
@@ -369,15 +321,18 @@ def normalize_qemu(args, env, data=DATA, arch="x86_64"):
     index = 0
     while index < len(args):
         option = args[index]
-        if option in ("-qmp", "-vnc", "-gdb", "-spice", "-incoming", "-daemonize",
+        if option in ("-vnc", "-gdb", "-spice", "-incoming", "-daemonize",
                       "-net", "-nic", "-accel", "-M", "-s"):
             raise ValueError(f"unapproved upstream QEMU option: {option}")
         if option == "-display" and (index + 1 == len(args) or args[index + 1] != "none"):
             raise ValueError("only a headless display is allowed")
         if option in replacements:
             if (option in seen or index + 1 == len(args)
-                    or not args[index + 1].startswith(expected[option])):
+                    or (not args[index + 1].startswith(expected[option]) if option in ("-chardev", "-netdev")
+                        else args[index + 1] != expected[option])):
                 raise ValueError("upstream QEMU control/network contract changed")
+            if option == "-netdev" and "hostfwd=" in args[index + 1]:
+                raise ValueError("upstream must not add implicit network forwards")
             seen.add(option)
             result.extend(replacements[option])
             index += 2
@@ -439,36 +394,99 @@ def normalize_qemu(args, env, data=DATA, arch="x86_64"):
         result.append(option)
         index += 1
     if seen != set(replacements) or acceleration != expected_acceleration or not cpu_seen:
-        raise ValueError(f"expected {'native KVM' if expected_acceleration == 'kvm' else 'explicit TCG'}, CPU, and the pinned AnyVM console contract")
-    return result + ["-qmp", f"unix:{data}/qmp.sock,server=on,wait=off"]
+        raise ValueError(f"expected {'native KVM' if expected_acceleration == 'kvm' else 'explicit TCG'}, CPU, and the pinned AnyVM headless contract")
+    return result
 
 
-def launch_command(cfg, disk):
+def launch_command(cfg, disk, data=DATA):
     arch = cfg.get("arch", "x86_64")
     command = [
         "/usr/bin/python3", str(ROOT / "upstream.py"),
         "--os", cfg["os"], "--release", cfg["release"], "--arch", arch,
-        "--qcow2", str(disk), "--data-dir", str(DATA / "runtime"),
+        "--qcow2", str(disk), "--data-dir", str(data / "runtime"),
         "--mem", str(cfg["memory"]), "--cpu", str(cfg["cpus"]),
-        "--console", "--ssh-port", "off", "--loopback-only", "--vnc", "off", "--remote-vnc", "no",
+        "--ssh-port", "off", "--loopback-only", "--vnc", "off", "--remote-vnc", "no",
+        "--serial", "off", "--mon", "off", "--qmp", str(data / "qmp.sock"), "--dry-run",
     ]
-    if arch == "aarch64":
-        command.extend(["--firmware", ARM_FIRMWARE, "--firmware-vars", ARM_VARS])
-    elif arch == "riscv64":
-        command.extend(["--firmware", RISCV_FIRMWARE, "--firmware-vars", RISCV_VARS])
+    if arch in FIRMWARE:
+        code, variables = FIRMWARE[arch]
+        command.extend(["--firmware", code, "--firmware-vars", variables])
+    if arch in ("x86_64", "i386"):
+        command.extend(["--vga", "std"])
+    if cfg.get("seed"):
+        command.extend(["--seed", cfg["seed"]])
     if cfg.get("acceleration", "kvm") == "tcg":
         command.append("--tcg")
     else:
         command.append("--require-accel")
-    for key, option in (("cpu_type", "--cpu-type"), ("network_card", "--nc"),
-                        ("disk_interface", "--disktype")):
+    for key, _, option, _ in CLI_VALUES:
         if cfg.get(key):
             command.extend([option, cfg[key]])
-    if cfg.get("debug"):
-        command.append("--debug")
-    if cfg.get("enable_ipv6"):
-        command.append("--enable-ipv6")
+    command.extend(option for key, _, option in CLI_SWITCHES if cfg.get(key))
     return command
+
+
+def prepare_firmware(args, cfg, data):
+    """Dry runs describe per-VM flash files without creating them."""
+    runtime = data / "runtime"
+    if runtime.is_symlink() or not runtime.resolve().is_relative_to(data.resolve()):
+        raise ValueError("firmware runtime directory must remain inside this guest's data")
+    for index, option in enumerate(args[:-1]):
+        if option != "-drive" or not args[index + 1].startswith("if=pflash,"):
+            continue
+        fields = dict(item.split("=", 1) for item in args[index + 1].split(","))
+        path = Path(fields["file"])
+        if fields.get("readonly") == "on":
+            if cfg["arch"] in FIRMWARE:
+                args[index + 1] = args[index + 1].replace(str(path), FIRMWARE[cfg["arch"]][0])
+            continue
+        if not path.resolve().is_relative_to(runtime.resolve()):
+            raise ValueError("writable firmware must remain inside this guest's runtime directory")
+        if path.exists() or path.is_symlink():
+            if not stat.S_ISREG(path.lstat().st_mode):
+                raise ValueError("existing firmware variables must be a regular file")
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".firmware-", delete=False) as target:
+                temporary = Path(target.name)
+                if cfg["arch"] in FIRMWARE:
+                    with Path(FIRMWARE[cfg["arch"]][1]).open("rb") as source:
+                        shutil.copyfileobj(source, target)
+                else:
+                    target.truncate(4 * 1024**2)
+                target.flush()
+                os.fsync(target.fileno())
+            os.link(temporary, path)
+        finally:
+            if temporary is not None:
+                temporary.unlink()
+    return args
+
+
+def qemu_command(cfg, disk, env, data=DATA):
+    result = subprocess.run(launch_command(cfg, disk, data), env=env,
+                            capture_output=True, text=True, timeout=60)
+    if result.returncode:
+        raise RuntimeError("AnyVM command construction failed: "
+                           + (result.stderr or result.stdout).strip())
+    lines = result.stdout.splitlines()
+    if not lines:
+        raise ValueError("AnyVM dry run returned no command")
+    payload = json.loads(lines[-1])
+    command = payload.get("qemu") if isinstance(payload, dict) else None
+    if (not isinstance(command, list) or not command
+            or not all(isinstance(value, str) and "\0" not in value for value in command)
+            or command[0] != f"/usr/bin/{QEMU_BINARIES[cfg['arch']]}"):
+        raise ValueError("AnyVM dry run did not select the pinned system emulator")
+    if cfg["debug"]:
+        print("\n".join(lines[:-1]), flush=True)
+    args = prepare_firmware(normalize_qemu(command[1:], env, data, cfg["arch"]), cfg, data)
+    if STOP.is_set():
+        raise InterruptedError("stopped during AnyVM command construction")
+    (data / "qemu-command.json").write_text(json.dumps(args) + "\n")
+    return [command[0]] + args
 
 
 def qmp(command, data=DATA):
@@ -558,9 +576,6 @@ def supervise(command, env, timeout, data=DATA, stop=STOP,
             time.sleep(0.1)
         if not requested or process.returncode:
             raise RuntimeError(f"unexpected AnyVM exit ({process.returncode}); guest readiness was not established")
-        status = data / "qemu-exit.json"
-        if not status.exists() or json.loads(status.read_text()) != {"returncode": 0}:
-            raise RuntimeError("QEMU did not exit cleanly or its exit status is missing")
         clean = True
         return 0
     finally:
@@ -579,32 +594,19 @@ def supervise(command, env, timeout, data=DATA, stop=STOP,
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
+        if process.returncode is not None:
+            (data / "qemu-exit.json").write_text(json.dumps({"returncode": process.returncode}) + "\n")
 
 
 def main():
     os.umask(0o077)
     try:
-        executable = Path(sys.argv[0]).name
-        if executable in QEMU_BINARIES.values():
-            arch = os.environ.get("ANYVM_GUEST_ARCH", executable.removeprefix("qemu-system-"))
-            if QEMU_BINARIES.get(arch) != executable:
-                raise ValueError("guest architecture does not match the intercepted QEMU binary")
-            args = sys.argv[1:]
-            if args in (["--version"], ["-version"], ["-accel", "help"]):
-                os.execv(f"/usr/bin/{executable}", [executable] + args)
-            args = normalize_qemu(args, os.environ, arch=arch)
-            (DATA / "qemu-command.json").write_text(json.dumps(args) + "\n")
-            result = subprocess.run([f"/usr/bin/{executable}"] + args, check=False)
-            (DATA / "qemu-exit.json").write_text(json.dumps({"returncode": result.returncode}) + "\n")
-            return result.returncode
         cfg = config(os.environ)
         signal.signal(signal.SIGTERM, lambda *_: STOP.set())
         signal.signal(signal.SIGINT, lambda *_: STOP.set())
         require_host(cfg)
-        if cfg["arch"] == "aarch64" and not all(Path(p).is_file() for p in (ARM_FIRMWARE, ARM_VARS)):
-            raise PermissionError("pinned ARM UEFI CODE/VARS firmware is missing")
-        if cfg["arch"] == "riscv64" and not all(Path(p).is_file() for p in (RISCV_FIRMWARE, RISCV_VARS)):
-            raise PermissionError("pinned RISC-V UEFI CODE/VARS firmware is missing")
+        if not all(Path(p).is_file() for p in FIRMWARE.get(cfg["arch"], ())):
+            raise PermissionError("pinned UEFI CODE/VARS firmware is missing")
         DATA.mkdir(mode=0o700, exist_ok=True)
         DATA.chmod(0o700)
         with (DATA / "owner.lock").open("a") as owner:
@@ -614,7 +616,7 @@ def main():
                 raise InterruptedError("stopped before VM launch")
             (DATA / "home").mkdir(exist_ok=True)
             env = {
-                "PATH": f"{ROOT}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                 "HOME": str(DATA / "home"),
                 "LANG": "C.UTF-8",
                 "ANYVM_FORWARD_BIND": os.environ.get("ANYVM_FORWARD_BIND", "127.0.0.1"),
@@ -626,7 +628,7 @@ def main():
                 "ANYVM_ENABLE_IPV6": "1" if cfg["enable_ipv6"] else "0",
             }
             return supervise(
-                launch_command(cfg, disk), env, cfg["stop_timeout"],
+                qemu_command(cfg, disk, env), env, cfg["stop_timeout"],
                 ready_check=lambda: guest_readiness(cfg),
                 ready_timeout=cfg["readiness_timeout"],
             )

@@ -1,23 +1,30 @@
 ---
 name: AnyVM on balena - Community Preview
 type: sw.application
-version: 0.1.7
+version: 0.1.8
 description: >-
   Community-contributed by BlackOut Secure (https://blackoutsecure.app) for review
   by AnyVM (https://anyvm.org/) and @neilpang. Experimental and disabled by
   default. The source builds for AMD64 and ARM64 fleets and pins AnyVM v0.7.9.
   Native KVM requires usable /dev/kvm, a reviewed qcow2, and sufficient
-  resources. Current graphics passed with disposable Debian guests on one
+  resources. Earlier graphics tests passed with disposable Debian guests on one
   generic-amd64 device and one low-memory Raspberry Pi 3. FreeBSD/amd64
   results predate the graphics change; listed ARM64 types remain unvalidated.
   The pinned QEMU has a known VM-escape advisory; do not use on sensitive or
-  production devices. Bounded AMD64-host TCG overrides are opt-in. Not an
-  official product.
+  production devices. Bounded TCG is opt-in; cross-architecture TCG requires
+  an AMD64 host. Not an official product.
 post-provisioning: |-
   **Experimental community preview.** The VM is disabled by default and no
   guest image is included. This App uses AnyVM v0.7.9 with SSH disabled,
   loopback-only launcher defaults, and required acceleration in KVM mode.
-  The adapter still enforces QEMU policy, guest readiness, and shutdown.
+  The adapter validates the public JSON dry-run command and directly supervises
+  QEMU, guest readiness, and shutdown. It does not intercept executables.
+  This source candidate's lifecycle must be revalidated before device upgrades.
+
+  Use the offline profile helper for the shared guest catalog, accepted
+  variables, container-visible host facts and allowlisted balena identity.
+  Optional provisioning seed disks need a separate read-only mount and
+  SHA-512; no host credentials or hardware are automatically passed to guests.
 
   **Security warning:** The pinned QEMU's virtio-gpu is affected by
   [CVE-2026-3886](https://ubuntu.com/security/CVE-2026-3886), which Ubuntu
@@ -72,6 +79,8 @@ data:
   - ANYVM_CPUS: '2'
   - ANYVM_READINESS_PORT: '8080'
   - ANYVM_READINESS_TIMEOUT: '1200'
+  - ANYVM_SEED_PATH: ''
+  - ANYVM_SEED_SHA512: ''
 assets:
   repository:
     type: blob.asset
