@@ -161,8 +161,8 @@ def config(env):
     unsupported = sorted(key for key in env if key.startswith("ANYVM_") and key not in SUPPORTED_VARIABLES)
     if unsupported:
         raise ValueError("unsupported adapter variables: " + ", ".join(unsupported) + "; see the option mapping in the README")
-    if env.get("ANYVM_VER", "0.7.8") != "0.7.8":
-        raise ValueError("ANYVM_VER is pinned to 0.7.8; change and review the build, not a service variable")
+    if env.get("ANYVM_VER", "0.7.9") != "0.7.9":
+        raise ValueError("ANYVM_VER is pinned to 0.7.9; change and review the build, not a service variable")
     guest = env.get("ANYVM_OS", "freebsd")
     release = env.get("ANYVM_RELEASE", "")
     digest = env.get("ANYVM_BASE_SHA512", "")
@@ -450,7 +450,7 @@ def launch_command(cfg, disk):
         "--os", cfg["os"], "--release", cfg["release"], "--arch", arch,
         "--qcow2", str(disk), "--data-dir", str(DATA / "runtime"),
         "--mem", str(cfg["memory"]), "--cpu", str(cfg["cpus"]),
-        "--console", "--vnc", "off", "--remote-vnc", "no",
+        "--console", "--ssh-port", "off", "--loopback-only", "--vnc", "off", "--remote-vnc", "no",
     ]
     if arch == "aarch64":
         command.extend(["--firmware", ARM_FIRMWARE, "--firmware-vars", ARM_VARS])
@@ -458,6 +458,8 @@ def launch_command(cfg, disk):
         command.extend(["--firmware", RISCV_FIRMWARE, "--firmware-vars", RISCV_VARS])
     if cfg.get("acceleration", "kvm") == "tcg":
         command.append("--tcg")
+    else:
+        command.append("--require-accel")
     for key, option in (("cpu_type", "--cpu-type"), ("network_card", "--nc"),
                         ("disk_interface", "--disktype")):
         if cfg.get(key):

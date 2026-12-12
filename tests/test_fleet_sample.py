@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import os
@@ -63,6 +64,25 @@ class FleetSample(unittest.TestCase):
                         balena_sample.preflight(FLEET, DEVICE)
                 else:
                     self.assertEqual(balena_sample.preflight(FLEET, DEVICE)["pin"], 10)
+
+    def test_explicit_undervoltage_override_keeps_memory_guard(self):
+        device = current_device(is_undervolted=True)
+        def response(*args):
+            if args[0] == "device":
+                return device
+            if args[0] == "fleet":
+                return {"device_type": "generic-amd64", "commit": "fleet-commit"}
+            if args[0] == "release":
+                return {"commit": "old-commit"}
+            return []
+
+        with patch.object(balena_sample, "data", side_effect=response):
+            with contextlib.redirect_stderr(io.StringIO()) as warning:
+                self.assertEqual(balena_sample.preflight(FLEET, DEVICE, True)["pin"], 10)
+                self.assertIn("data may be corrupted", warning.getvalue())
+                device["memory_total_mb"] = 957
+                with self.assertRaisesRegex(ValueError, "2 GiB"):
+                    balena_sample.preflight(FLEET, DEVICE, True)
 
     def test_rollback_restores_existing_pin_but_never_overwrites_an_external_change(self):
         original = {"pin": 10, "commit": "old-commit", "fleet_commit": "fleet-commit"}
@@ -251,6 +271,50 @@ class FleetSample(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "changed"):
                     balena_sample.test_device(FLEET, DEVICE, original, trial, "testrun12", 1)
                 command.assert_not_called()
+
+    def test_device_rechecks_the_requested_power_override(self):
+        original = {"pin": 10, "commit": "old-commit", "fleet_commit": "fleet-commit"}
+        trial = {"id": 20, "commit": "trial-commit"}
+        with patch.object(balena_sample, "preflight", return_value={}) as preflight:
+            with self.assertRaisesRegex(RuntimeError, "changed"):
+                balena_sample.test_device(FLEET, DEVICE, original, trial, "testrun12", 1, True)
+        preflight.assert_called_once_with(FLEET, DEVICE, True, False)
+
+    def test_pi3_profile_is_narrow_and_checks_memory(self):
+        fleet = "blackoutsecure/freebsd-arm64-poc"
+        device = current_device(fleet=fleet, device_type="raspberrypi3-64",
+                                memory_total_mb=957, memory_usage_mb=600)
+        def response(*args):
+            if args[0] == "device":
+                return device
+            if args[0] == "fleet":
+                return {"device_type": "raspberrypi3-64", "commit": "fleet-commit"}
+            if args[0] == "release":
+                return {"commit": "old-commit"}
+            return []
+
+        with patch.object(balena_sample, "data", side_effect=response):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(balena_sample.preflight(fleet, DEVICE, False, True)["pin"], 10)
+                device["memory_usage_mb"] = 750
+                with self.assertRaisesRegex(ValueError, "256 MiB"):
+                    balena_sample.preflight(fleet, DEVICE, False, True)
+                with self.assertRaisesRegex(ValueError, "limited to"):
+                    balena_sample.preflight(FLEET, DEVICE, False, True)
+
+    def test_pi3_sample_sets_the_low_memory_profile(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(sample_context.subprocess, "run"):
+            directory = Path(temporary)
+            image = directory / "fixture.qcow2"
+            image.write_bytes(b"fixture")
+            output = directory / "sample"
+            sample_context.create(image, "arm64", "kvm", output, "testrun123", True)
+            compose = (output / "docker-compose.yml").read_text()
+            self.assertIn("mem_limit: 640m", compose)
+            self.assertIn('ANYVM_MEMORY_MB: "384"', compose)
+            self.assertEqual(json.loads((output / "sample.json").read_text())["memory_profile"], "pi3-low")
+            with self.assertRaisesRegex(ValueError, "ARM64 and KVM"):
+                sample_context.create(image, "amd64", "kvm", directory / "other", "testrun123", True)
 
     def test_ambiguous_restart_is_observed_without_retry(self):
         original = {"pin": 10, "commit": "old-commit", "fleet_commit": "fleet-commit"}

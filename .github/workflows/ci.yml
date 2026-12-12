@@ -49,3 +49,8 @@ jobs:
       - run: |
           docker run --rm -i --network none --entrypoint python3 \
             anyvm-balena:contract - < tests/upstream_contract.py
+      - name: Probe tagged AnyVM headless interface
+        if: matrix.balena_arch == 'amd64'
+        run: |
+          docker run --rm -i --network none --entrypoint python3 \
+            anyvm-balena:contract - /opt/balena-anyvm/upstream.py < tests/upstream_headless.py

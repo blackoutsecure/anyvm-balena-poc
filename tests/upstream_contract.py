@@ -84,7 +84,19 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
         )
         for value in catalog[host_arch]
     )
-    for guest, arch, acceleration, host, overrides in scenarios:
+    release_scenarios = (
+        [("freebsd", host_arch, "kvm", "release-boundary", {}, release)
+         for release in ("10.4", "15.1")]
+        + [("dragonflybsd", host_arch, "kvm", "release-boundary", {}, release)
+           for release in ("6.4.0", "6.4.1")]
+        if host_arch == "x86_64" else
+        [(guest, host_arch, "kvm", "release-boundary", {}, release)
+         for guest, releases in (("openbsd", ("7.3", "7.4")),
+                                 ("netbsd", ("9.4", "10.1")))
+         for release in releases]
+    )
+    for guest, arch, acceleration, host, overrides, release in (
+            [(*scenario, None) for scenario in scenarios] + release_scenarios):
         captured = []
         environment = {"ANYVM_ACCELERATION": acceleration, "ANYVM_GUEST_ARCH": arch}
         if arch == "aarch64":
@@ -92,7 +104,7 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
         environment.update(overrides)
         cfg = adapter.config(dict(environment,
             ANYVM_ENABLE_EXPERIMENTAL="1", ANYVM_OS=guest,
-            ANYVM_RELEASE=adapter.EMULATED_RELEASES.get((guest, arch), "1.0"),
+            ANYVM_RELEASE=release or adapter.EMULATED_RELEASES.get((guest, arch), "1.0"),
             ANYVM_BASE_URL="https://example.org/unused.qcow2",
             ANYVM_BASE_SHA512="0" * 128, ANYVM_BASE_SIZE="1",
             ANYVM_MEMORY_MB="256", ANYVM_CPUS="1",
@@ -113,18 +125,21 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
             if (isinstance(command, list) and adapter.QEMU_BINARIES[arch] in str(command[0])
                     and command[1:] not in (["--version"], ["-version"], ["-accel", "help"])):
                 if host == "amd-hyperv":
-                    assert "accel=tcg" in command[command.index("-machine") + 1]
-                    try:
-                        adapter.normalize_qemu(command[1:], {}, data, arch=arch)
-                    except ValueError as error:
-                        assert "expected native KVM" in str(error)
-                    else:
-                        raise AssertionError("TCG fallback was not rejected")
-                    captured.append("rejected")
-                    return Mock(pid=os.getpid(), wait=Mock(return_value=0))
+                    raise AssertionError("required acceleration must fail before QEMU launch")
                 if not str(command[0]).startswith(str(ROOT / "bin") + "/"):
                     raise AssertionError("upstream bypassed the pinned QEMU adapter")
+                assert "hostfwd=" not in command[command.index("-netdev") + 1], command
                 normalized = adapter.normalize_qemu(command[1:], environment, data, arch=arch)
+                if host == "release-boundary":
+                    machine = normalized[normalized.index("-machine") + 1]
+                    cpu = normalized[normalized.index("-cpu") + 1]
+                    if guest in ("openbsd", "netbsd"):
+                        assert ("acpi=off" in machine) == (release in ("7.3", "9.4")), machine
+                    elif guest == "freebsd":
+                        assert cpu.startswith("qemu64") == (release == "10.4"), cpu
+                    elif guest == "dragonflybsd":
+                        nic = "e1000" if release == "6.4.0" else "virtio-net-pci"
+                        assert f"{nic},netdev=net0" in normalized, normalized
                 assert normalized[normalized.index("-netdev") + 1] == (
                     ",".join(["user,id=net0", "ipv6=on" if cfg["enable_ipv6"] else "ipv6=off"]
                              + adapter.forwards(environment))
@@ -159,15 +174,20 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
                                     try:
                                         runpy.run_path(str(ROOT / "upstream.py"), run_name="__main__")
                                     except SystemExit as error:
-                                        if error.code not in (None, 0):
+                                        if host == "amd-hyperv":
+                                            assert error.code == 1, error.code
+                                        elif error.code not in (None, 0):
                                             raise
-            if len(captured) != 1:
+            if host == "amd-hyperv":
+                assert not captured and "--require-accel" in output.getvalue(), output.getvalue()
+            elif len(captured) != 1:
                 raise AssertionError(f"expected one QEMU launch, captured {len(captured)}")
         except Exception:
             print(output.getvalue(), file=sys.stderr)
             raise
-        print(f"PASS: {guest} {arch} {acceleration} {host} command construction (no guest boot)")
-        command = captured[0] if isinstance(captured[0], list) else []
+        print(f"PASS: {guest} {release or 'generic'} {arch} {acceleration} "
+              f"{host} command construction (no guest boot)")
+        command = captured[0] if captured else []
         graphics = tuple(
             (option, command[index + 1])
             for index, option in enumerate(command[:-1])

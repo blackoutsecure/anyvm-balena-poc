@@ -22,6 +22,14 @@ on:
         description: Full device UUID, required only for test-device
         type: string
         required: false
+      allow_undervoltage:
+        description: Accept power warning for this test (data corruption risk)
+        type: boolean
+        default: false
+      pi3_low_memory:
+        description: Experimental 384 MiB guest on the ARM64 Pi 3 POC device
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -63,6 +71,8 @@ jobs:
           FLEET: ${{ inputs.fleet }}
           MODE: ${{ inputs.mode }}
           DEVICE_UUID: ${{ inputs.device_uuid }}
+          PI3_LOW_MEMORY: ${{ inputs.pi3_low_memory }}
+          ALLOW_UNDERVOLTAGE: ${{ inputs.allow_undervoltage }}
         run: |
           case "$FLEET" in
             blackoutsecure/freebsd-x64-poc) echo "ARCHITECTURE=amd64" >> "$GITHUB_ENV" ;;
@@ -78,6 +88,15 @@ jobs:
               fi ;;
             *) echo "::error::Unexpected mode"; exit 1 ;;
           esac
+          if [ "$PI3_LOW_MEMORY" = true ] && \
+             { [ "$MODE" != test-device ] || [ "$FLEET" != blackoutsecure/freebsd-arm64-poc ]; }; then
+            echo "::error::Pi 3 low-memory mode requires an ARM64 POC device test"
+            exit 1
+          fi
+          if [ "$ALLOW_UNDERVOLTAGE" = true ] && [ "$MODE" != test-device ]; then
+            echo "::error::The undervoltage override requires a device test"
+            exit 1
+          fi
           echo "RUN_ID=g${GITHUB_RUN_ID}${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
       - name: Build offline image preparation tools
         run: docker build --quiet -f tests/Dockerfile.guest-tools -t anyvm-guest-tools .
@@ -90,19 +109,32 @@ jobs:
             anyvm-guest-tools python3 /repo/tests/prepare_guest.py \
               --architecture "$ARCHITECTURE" --output /out/guest.qcow2
       - name: Create a private sample source
+        env:
+          PI3_LOW_MEMORY: ${{ inputs.pi3_low_memory }}
         run: |
-          python3 tests/sample_context.py \
-            --image "$RUNNER_TEMP/anyvm-guest/guest.qcow2" \
-            --architecture "$ARCHITECTURE" --acceleration kvm \
-            --run-id "$RUN_ID" --output "$RUNNER_TEMP/anyvm-sample"
+          args=(--image "$RUNNER_TEMP/anyvm-guest/guest.qcow2"
+            --architecture "$ARCHITECTURE" --acceleration kvm
+            --run-id "$RUN_ID" --output "$RUNNER_TEMP/anyvm-sample")
+          if [ "$PI3_LOW_MEMORY" = true ]; then
+            args+=(--pi3-low-memory)
+          fi
+          python3 tests/sample_context.py "${args[@]}"
       - name: Push draft and optionally test one device
         env:
           FLEET: ${{ inputs.fleet }}
           MODE: ${{ inputs.mode }}
           DEVICE_UUID: ${{ inputs.device_uuid }}
+          ALLOW_UNDERVOLTAGE: ${{ inputs.allow_undervoltage }}
+          PI3_LOW_MEMORY: ${{ inputs.pi3_low_memory }}
         run: |
           args=(--fleet "$FLEET" --source "$RUNNER_TEMP/anyvm-sample" --run-id "$RUN_ID")
           if [ "$MODE" = test-device ]; then
             args+=(--device "$DEVICE_UUID")
+            if [ "$ALLOW_UNDERVOLTAGE" = true ]; then
+              args+=(--allow-undervoltage)
+            fi
+            if [ "$PI3_LOW_MEMORY" = true ]; then
+              args+=(--pi3-low-memory)
+            fi
           fi
           python3 tests/balena_sample.py "${args[@]}"

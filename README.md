@@ -34,9 +34,9 @@ a completed review or endorsement is not implied.
 > Existing profiles reuse their volumes with the new virtual graphics. Back up
 > the entire volume and validate a copy before upgrading. With version 0.1.5,
 > a disposable Debian/amd64 fixture passed on one generic-amd64 device with
-> KVM. FreeBSD/amd64 and Raspberry Pi 3 ARM64 results predate the change;
-> other guests and hardware, including ARM64 with the changed graphics, still
-> need validation.
+> KVM. A Debian/arm64 fixture also passed on one Raspberry Pi 3 with a
+> test-only low-memory profile and a reported undervoltage. FreeBSD/amd64
+> results predate the change; other guests and hardware still need validation.
 
 [![Deploy with balena](https://www.balena.io/deploy.svg)](https://dashboard.balena-cloud.com/deploy?repoUrl=https%3A%2F%2Fgithub.com%2Fblackoutsecure%2Fanyvm-balena-poc)
 
@@ -47,9 +47,8 @@ they do not install or include a guest. The ARM64 link requests Generic AARCH64
 as the default device type; verify the selection and use a separate ARM64 fleet.
 Review the instructions below before deploying. The service remains disabled
 until configured. ARM64 remains experimental; one Raspberry Pi 3 KVM sample
-was tested before the graphics change. The updated graphics have only been
-tested with a disposable Debian/amd64 guest on one generic-amd64 device; the
-listed ARM64 device types remain unvalidated.
+was tested with the updated graphics and a low-memory profile. The listed
+ARM64 device types remain unvalidated.
 
 ## How it works
 
@@ -97,8 +96,9 @@ in the same directory as the SVG.
 
 ## What works today
 
-Marketplace version 0.1.6 refreshes the documentation and listing evidence;
-the runtime behavior remains the version 0.1.5 implementation.
+Version 0.1.7 integrates selected AnyVM v0.7.9 headless flags without
+changing the adapter's storage, readiness, or shutdown contract. The
+physical device results below used v0.7.8 unless stated otherwise.
 
 Before version 0.1.5 changed graphics, one pre-provisioned FreeBSD/amd64 guest
 booted and persisted through three service restarts on one disposable
@@ -114,7 +114,17 @@ generic-amd64 device. The guarded test used non-final
 [sample release 4563643](https://dashboard.balena-cloud.com/apps/2434042/releases/4563643),
 temporarily pinned only that device, then confirmed its original release and
 pin were restored. This validates the current graphics for that guest/device
-pair only; it does not revalidate FreeBSD, ARM64, or other combinations.
+pair only; it does not revalidate FreeBSD or other combinations.
+On 2026-12-12, a further guarded Debian/amd64 run on that device passed
+readiness and a clean restart with non-final
+[sample release 4577158](https://dashboard.balena-cloud.com/apps/2434042/releases/4577158);
+the device's original pinned release was restored.
+On 2026-12-12, a test-only Debian/arm64 guest with the current graphics also
+passed readiness and a clean restart under KVM on one Raspberry Pi 3 using
+[non-final sample release 4577181](https://dashboard.balena-cloud.com/apps/2434371/releases/4577181);
+the device's original pinned release was restored. The device reported
+undervoltage, accepted explicitly for this test. This does not establish a
+safe power baseline or validate the stock App resource limits.
 Debian 13/amd64 and Debian 13/arm64 fixtures
 [passed](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/47884610228)
 boot, readiness, clean shutdown, restart and isolated restore under TCG on an
@@ -129,12 +139,11 @@ private Unix socket; guest application forwarding is opt-in. The pinned AnyVM
 container still has third-party dependencies and requires vulnerability,
 license and provenance review.
 
-The adapter intercepts the pinned launcher's QEMU command to enforce these
-boundaries; it is an interim compatibility layer, not a new AnyVM API. AnyVM
-has since implemented an opt-in headless interface on upstream `main`. That
-interface is not in the App's pinned v0.7.8 release and is not yet integrated
-or validated with this adapter. It could eventually replace the interception
-after a versioned release and the integration checks below.
+The adapter launches AnyVM v0.7.9 with upstream SSH disabled, upstream
+listeners limited to loopback, and required acceleration in KVM mode. It
+still intercepts QEMU to enforce the approved graphics, private readiness
+forward, network and CPU settings, and bounded QMP shutdown. Seed media,
+upstream supervision and status files are not exposed by this App.
 
 ## Image-based operation: no guest OS installation
 
@@ -219,15 +228,15 @@ variables explicitly. The deploy dialog pre-populates variables from
 selector does not supply or verify an image, release, firmware, drivers, guest
 service, security updates, or device compatibility.
 
-The table covers every selector in the pinned
+The table covers the adapter's existing selectors from the
 [AnyVM v0.7.8 catalog](https://github.com/anyvm-org/anyvm/blob/v0.7.8/README.md).
 **Mapped** means the adapter accepts a native-architecture custom image and
 the upstream QEMU command construction passed an isolated interception test
 with a simulated ordinary host;
 it does **not** mean that OS booted, is functional or is vendor-supported on
 balena. FreeBSD/amd64 and Debian 13/amd64 and Debian 13/arm64 fixtures have
-booted on balena devices. Only the Debian/amd64 fixture has been tested with
-the current graphics mode on hardware; FreeBSD and ARM64 device results used
+booted on balena devices. Debian fixtures on one AMD64 device and one Pi 3
+have been tested with the current graphics; the FreeBSD device result used
 earlier graphics. The separate guest workflow tests Debian fixtures under TCG
 on an AMD64 runner, not on ARM64 hardware. Other combinations require guest
 and device acceptance. Even upstream-listed architectures may differ by
@@ -251,7 +260,7 @@ release; verify the particular image independently.
 | `tribblix` | `Tribblix` | x86_64 | Experimental |
 | `haiku` | `Haiku` | x86_64 | No graphical console |
 | `ubuntu` | `Ubuntu` | x86_64, aarch64 | Experimental |
-| `debian` | `Debian` | x86_64, aarch64 | AMD64 fixture tested with current graphics on one device; ARM64 fixture used earlier graphics; both passed TCG lifecycle on an AMD64 runner |
+| `debian` | `Debian` | x86_64, aarch64 | Current graphics tested with one AMD64 device and one low-memory Pi 3; both passed TCG lifecycle on an AMD64 runner |
 | `rockylinux` | `Rocky Linux` | x86_64, aarch64 | Experimental |
 | `almalinux` | `AlmaLinux` | x86_64, aarch64 | Experimental |
 | `openeuler` | `openEuler` | x86_64, aarch64 | Experimental |
@@ -287,7 +296,7 @@ Review the upstream [guest notes](https://anyvm.org/docs/guests.html) and the
 relevant builder's release information before preparing an image. Their boot,
 desktop, SSH and sync results describe **upstream AnyVM**, not necessarily
 this headless adapter. The live documentation may describe a newer launcher
-than the pinned v0.7.8. In particular:
+than the pinned v0.7.9. In particular:
 
 * **Shutdown on ACPI-disabled machines:** pinned AnyVM sets `acpi=off` for
   riscv64 guests, OpenBSD/aarch64 before 7.4 and NetBSD/aarch64 9.x. Its
@@ -337,12 +346,11 @@ or downloaded QEMU/firmware merely because an upstream guest supports them.
   guest patching, backup, Supervisor API access, automatic injection of balena
   variables into a guest, or automatic update/reboot lock is implemented.
   Secrets and guest configuration must be provisioned by the operator.
-* **Device compatibility and images:** version 0.1.5's graphics were tested
-  with one disposable Debian/amd64 guest on one generic-amd64 device. Earlier
-  versions ran FreeBSD/amd64 on that device and a separate test-only Debian
-  ARM64 sample on a Raspberry Pi 3, which is not listed in the App. Current
-  graphics on ARM64, other selectable device types, and other guest/device
-  pairs remain unvalidated. Neither listed nor other boards should be assumed
+* **Device compatibility and images:** the current graphics were tested with
+  disposable Debian guests on one generic-amd64 device and one low-memory
+  Raspberry Pi 3, which is not listed in the App. FreeBSD on the AMD64 device
+  was tested with earlier graphics. Other selectable device types and
+  guest/device pairs remain unvalidated. Neither listed nor other boards should be assumed
   compatible. A supplied image must satisfy the stated image, architecture,
   networking, readiness and shutdown contracts.
 
@@ -364,13 +372,13 @@ restart a service; use a maintenance window and preserve guest state.
 
 ## balena service variables and AnyVM options
 
-The mappings below were reviewed against the pinned **AnyVM v0.7.8 launcher**
+The mappings below target the pinned **AnyVM v0.7.9 launcher**
 and all four published documentation pages:
 [getting started](https://anyvm.org/docs/),
 [CLI reference](https://anyvm.org/docs/cli.html),
 [guest notes](https://anyvm.org/docs/guests.html), and
 [troubleshooting](https://anyvm.org/docs/faq.html), plus its
-[versioned README](https://github.com/anyvm-org/anyvm/blob/v0.7.8/README.md).
+[versioned README](https://github.com/anyvm-org/anyvm/blob/v0.7.9/README.md).
 Live documentation can differ from the pinned code; the pinned launcher and
 adapter checks govern this preview. This is a configuration/command review,
 not acceptance of every guest or upstream feature on balena.
@@ -467,7 +475,7 @@ documented/pinned CLI options and environment-dependent behavior.
 | `GITHUB_TOKEN` / `GH_TOKEN`, `ANYVM_INSTALLED`, `XDG_CACHE_HOME`, `HOME`, `PATH`, display/Windows/cloud-shell detection variables | Not forwarded from balena into the launcher. Its environment and persistent paths are fixed; no automatic GitHub credential, desktop/tunnel detection or runtime installation behavior is requested |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and lowercase equivalents | Partial host-side behavior, not generic AnyVM forwarding: Python urllib can use HTTP(S) proxy settings for the adapter's HTTPS base download. Private readiness explicitly bypasses proxies. The child launcher does not inherit them; AnyVM's SOCKS5 / `ALL_PROXY` support is not mapped |
 | `BALENA_*` / `RESIN_*`, including device metadata and Supervisor credentials; `TZ` | VM isolation/integration policy: container variables do not become guest environment variables merely because QEMU runs in that container. No guest agent, secret relay or automatic timezone injection is provided; Supervisor API access is not enabled |
-| `ANYVM_VER`, runtime package installation/update, `--help` / `-h` | Build/development concerns: `ANYVM_VER` is fixed to `0.7.8`; other values fail. Change/review the pinned build for updates. Help and upstream cloud trials are operator tools, not service-mode variables |
+| `ANYVM_VER`, runtime package installation/update, `--help` / `-h` | Build/development concerns: `ANYVM_VER` is fixed to `0.7.9`; other values fail. Change/review the pinned build for updates. Help and upstream cloud trials are operator tools, not service-mode variables |
 
 Two guest-specific caveats matter for this service profile. NetBSD's
 `11.0-microvm` optimization has no ACPI and needs special kernel/boot wiring;
@@ -516,8 +524,8 @@ not a claim that every guest boots here.
 
 | balena architecture | Docker name | AnyVM relationship | This adapter |
 | --- | --- | --- | --- |
-| `amd64` | `linux/amd64` | `x86_64`; AnyVM also has some i386 guests | Native `x86_64` mapped; one FreeBSD guest and one Debian fixture tested with earlier graphics. i386 guests not mapped |
-| `aarch64` | `linux/arm64` | `aarch64`; AnyVM also has a special armv7 RISC OS guest | Native `aarch64` experimental; one Debian fixture tested on Raspberry Pi 3 with earlier graphics. RISC OS not mapped |
+| `amd64` | `linux/amd64` | `x86_64`; AnyVM also has some i386 guests | One Debian fixture tested with current graphics; FreeBSD tested with earlier graphics. i386 guests not mapped |
+| `aarch64` | `linux/arm64` | `aarch64`; AnyVM also has a special armv7 RISC OS guest | Experimental; one Debian fixture tested on a low-memory Raspberry Pi 3 with current graphics. RISC OS not mapped |
 | `armv7hf` | `linux/arm/v7` | AnyVM's armv7 RISC OS uses a special fixed emulated board; this does not establish support for 32-bit balena hosts | Not mapped: no 32-bit host image/profile or native KVM contract |
 | `rpi` | `linux/arm/v6` | No matching native ARMv6 guest in the pinned AnyVM catalog | Not mapped: no 32-bit host image/profile or native KVM contract |
 | `i386` | `linux/386` | AnyVM has i386 guests, but its documented KVM host matrix targets 64-bit hosts | Not mapped: no 32-bit host image/profile or native KVM contract |
@@ -574,9 +582,11 @@ ARM64 remains **experimental**. Before version 0.1.5, one Raspberry Pi 3
 640 MiB container limit; an earlier 256 MiB guest failed to load its
 initramfs. That device reported undervoltage and less than 1 GiB RAM. During
 one power-off, the guest kernel logged a virtio-GPU queue warning before
-powering down; its cause is unconfirmed. This test does not validate the
-current graphics mode, the stock App's 1024 MiB guest default, any listed ARM64
-device type, other guests, or backup/restore on ARM64 hardware. Use a properly
+powering down; its cause is unconfirmed. A later test with current graphics
+passed boot and clean restart under the same memory limits, while the Pi
+reported undervoltage. Neither test validates the stock App's 1024 MiB guest
+default, any listed ARM64 device type, other guests, or backup/restore on ARM64
+hardware. Use a properly
 powered device with sufficient resources. ARM64 requires a UEFI-bootable
 guest, compatible KVM/vGIC and suitable firmware. A board-specific image is
 not necessarily a QEMU `virt` guest. Verify the exact balenaOS version, board
@@ -658,7 +668,7 @@ make Docker start a container with a nonexistent device mapping.
 
 See [AnyVM release/architecture documentation](https://anyvm.org/docs/#release),
 the [guest guide](https://anyvm.org/docs/guests.html) and the
-[pinned host/guest matrix](https://github.com/anyvm-org/anyvm/blob/v0.7.8/README.md).
+[pinned host/guest matrix](https://github.com/anyvm-org/anyvm/blob/v0.7.9/README.md).
 
 ## Existing balena virtualization work
 
@@ -675,7 +685,7 @@ The potential distinction is AnyVM's guest catalog and image workflow:
 this adapter launches an operator-supplied, verified qcow2 for supported
 non-balena guest OSes (for example FreeBSD or Linux), while balenaVirt is
 focused on balenaOS virtual devices. The adapter currently runs one guest,
-does not inject balena credentials into it, and has limited earlier-version
+does not inject balena credentials into it, and has limited
 hardware evidence from one generic AMD64 device and one Raspberry Pi 3 ARM64
 test fixture.
 Image builds and CI alone are not proof of KVM or board support.
@@ -692,7 +702,8 @@ support with explicit host/guest compatibility and security boundaries.
 Propose a maintained cross-OS guest adapter or balenaVirt integration and
 compatibility matrix to balena, reusing existing KVM device mapping and update
 locks. In response to [anyvm-org/anyvm#95](https://github.com/anyvm-org/anyvm/issues/95),
-AnyVM implemented opt-in service controls on upstream `main`: supplied-image
+AnyVM implemented opt-in service controls, now released in
+[v0.7.9](https://github.com/anyvm-org/anyvm/releases/tag/v0.7.9): supplied-image
 size and digest checks, required acceleration, loopback-only forwarding,
 disabled SSH/VNC listeners, private Unix HMP/QMP, a read-only seed disk,
 supervised shutdown, lifecycle status and JSON dry-run output. See the
@@ -701,8 +712,11 @@ and its [passing headless workflow](https://github.com/anyvm-org/anyvm/actions/r
 The 61 upstream headless unit tests also passed in an isolated AMD64 container.
 An isolated dry run with installed QEMU also checked private sockets, a
 loopback forward, explicit TCG, checksum rejection and failure without required
-KVM; it did not launch a guest. These results do **not** establish
-compatibility with this adapter, which still uses the released v0.7.8 launcher.
+KVM; it did not launch a guest. The adapter uses `--ssh-port off`,
+`--loopback-only`, and `--require-accel` in its KVM path. Preview CI also
+probes the SHA-256-pinned v0.7.9 launcher offline for a private
+headless command and rejection of an incorrect image digest. It does not boot a
+guest or replace the adapter.
 
 Before replacing interception, validate a pinned release against the App's
 existing contracts:
@@ -758,6 +772,10 @@ The fixture also probes every allowed explicit CPU/NIC/disk value, guest IPv6,
 TCP/UDP forward construction and diagnostics. New option combinations have
 paused-emulator/command evidence only; they are not hardware or guest-service
 acceptance.
+The contract also checks release-dependent command construction for FreeBSD
+10.4/15.1 and DragonFly BSD 6.4.0/6.4.1 on AMD64, and OpenBSD 7.3/7.4 and
+NetBSD 9.4/10.1 on ARM64. These are targeted launcher branch checks, not OS
+boot or release-support claims.
 
 ### Disposable guest acceptance
 
@@ -839,12 +857,19 @@ changing any device. **test-device** additionally requires a full device UUID
 and temporarily replaces that device's workload. It checks fleet membership,
 online/update state, power warnings, available resource telemetry and
 conflicting inherited `ANYVM_`/`SAMPLE_` variables, then repeats the checks
-after the build. The device must have `/dev/kvm`, at least 2 GiB total memory,
-1.5 GiB available memory and 4 GiB free storage. The Raspberry Pi 3 test
-device reports undervoltage and less than 2 GiB RAM, so this workflow still
-rejects it. A separately configured 384 MiB guest was tested there with
-explicit operator authorization; this does not establish a safe power or
-resource baseline. Use a properly powered device meeting the workflow
+after the build. A reported undervoltage fails preflight by default. For a
+specific disposable device test, `--allow-undervoltage` or the workflow's
+`allow_undervoltage` input explicitly accepts the risk of unreliable results
+and data corruption; it does not waive other checks. The device must have
+`/dev/kvm`, at least 2 GiB total memory,
+1.5 GiB available memory and 4 GiB free storage for the standard sample.
+For an explicitly selected device test on the ARM64 Pi 3 POC fleet, the
+experimental `--pi3-low-memory` flag (or workflow input) uses a 384 MiB guest
+and 640 MiB container. Both source creation and device-test commands must use
+the flag. This mode requires at least 900 MiB total and 256 MiB currently
+available memory; it may still exhaust memory after replacing the workload.
+These relaxed checks and the previous Pi 3 success are not a safe resource
+baseline. Use a properly powered device meeting the standard workflow
 thresholds for routine testing. A different fleet or device type also requires
 an explicit update to the workflow and test-runner allowlists.
 
@@ -868,6 +893,6 @@ tracked an unchanged fleet target; verify that its original service is healthy.
 Do not remove unrelated volumes. A sample release is for an isolated test,
 not a production guest.
 
-The bundled runtime uses AnyVM v0.7.8 and an architecture-specific pinned
+The bundled runtime uses AnyVM v0.7.9 and an architecture-specific pinned
 upstream container. Review all licenses and generate an SBOM before
 redistribution; this preview does not declare a new project license.

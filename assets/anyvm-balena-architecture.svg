@@ -55,7 +55,7 @@
     </g>
 
     <rect x="510" y="485" width="410" height="245" rx="14" fill="#111d2d" stroke="#4a6378"/>
-    <text x="532" y="521" fill="#f8fafc" font-size="23" font-weight="700">AnyVM v0.7.8 + QEMU</text>
+    <text x="532" y="521" fill="#f8fafc" font-size="23" font-weight="700">AnyVM v0.7.9 + QEMU</text>
     <text x="532" y="550" fill="#cbd5e1" font-size="17">Pinned launcher and virtual devices</text>
     <rect x="532" y="574" width="366" height="128" rx="10" fill="#20354a" stroke="#547b8a"/>
     <text x="552" y="605" fill="#f8fafc" font-size="21" font-weight="700">Operator-supplied guest OS</text>

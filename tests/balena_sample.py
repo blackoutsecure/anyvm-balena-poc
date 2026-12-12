@@ -35,8 +35,10 @@ def release_id(device):
     return pin.get("__id") if pin else None
 
 
-def preflight(fleet, uuid):
+def preflight(fleet, uuid, allow_undervoltage=False, pi3_low_memory=False):
     architecture, device_type = TARGETS[fleet]
+    if pi3_low_memory and fleet != "blackoutsecure/freebsd-arm64-poc":
+        raise ValueError("the low-memory profile is limited to the ARM64 Pi 3 POC fleet")
     device = data("device", uuid)
     app = data("fleet", fleet)
     if (device.get("fleet") != fleet or device.get("device_type") != device_type
@@ -46,15 +48,26 @@ def preflight(fleet, uuid):
             or device.get("overall_status") != "operational"):
         raise ValueError("device must be online, operational and have no update in progress")
     if device.get("is_undervolted") or device.get("undervoltage_detected"):
-        raise ValueError("device reports undervoltage; resolve power problems before testing")
+        if not allow_undervoltage:
+            raise ValueError("device reports undervoltage; resolve power problems before testing")
+        print("WARNING: device reports undervoltage; test results may be unreliable and "
+              "device data may be corrupted", file=sys.stderr, flush=True)
     memory_total = device.get("memory_total_mb")
     memory_usage = device.get("memory_usage_mb")
     if memory_total is None or memory_usage is None:
         raise ValueError("device memory telemetry is required before testing")
-    if int(memory_total) < 2048:
-        raise ValueError("this sample requires at least 2 GiB of device memory")
-    if int(memory_total) - int(memory_usage) < 1536:
-        raise ValueError("this sample requires at least 1.5 GiB of available device memory")
+    minimum_total = 900 if pi3_low_memory else 2048
+    minimum_available = 256 if pi3_low_memory else 1536
+    if pi3_low_memory:
+        print("WARNING: experimental Pi 3 low-memory profile; the available-memory "
+              "check does not guarantee sufficient runtime memory", file=sys.stderr, flush=True)
+    if int(memory_total) < minimum_total:
+        raise ValueError("this sample requires at least "
+                         + ("900 MiB" if pi3_low_memory else "2 GiB") + " of device memory")
+    if int(memory_total) - int(memory_usage) < minimum_available:
+        raise ValueError("this sample requires at least "
+                         + ("256 MiB" if pi3_low_memory else "1.5 GiB")
+                         + " of available device memory")
     storage_total = device.get("storage_total_mb")
     storage_usage = device.get("storage_usage_mb")
     if storage_total is None or storage_usage is None:
@@ -145,8 +158,9 @@ def restore(fleet, uuid, original, trial, timeout):
     print("PASS: original device release and pin policy restored", flush=True)
 
 
-def test_device(fleet, uuid, original, trial, run_id, timeout):
-    if preflight(fleet, uuid) != original:
+def test_device(fleet, uuid, original, trial, run_id, timeout, allow_undervoltage=False,
+                pi3_low_memory=False):
+    if preflight(fleet, uuid, allow_undervoltage, pi3_low_memory) != original:
         raise RuntimeError("device or fleet state changed during the build; not deploying")
     print(f"RESTORE_PLAN device={uuid} original={original['commit']} "
           f"policy={'pin' if original['pin'] else 'track-fleet'}", flush=True)
@@ -178,19 +192,29 @@ def main():
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--device", help="full UUID; omitted builds a draft only")
     parser.add_argument("--timeout", type=int, default=1800)
+    parser.add_argument("--allow-undervoltage", action="store_true",
+                        help="accept reported undervoltage for this device test only")
+    parser.add_argument("--pi3-low-memory", action="store_true",
+                        help="use the explicit experimental Pi 3 low-memory sample")
     args = parser.parse_args()
     if not re.fullmatch(r"[a-z0-9]{8,32}", args.run_id):
         parser.error("run ID must contain 8–32 lowercase letters or digits")
     if args.device and not re.fullmatch(r"[0-9a-f]{32}", args.device):
         parser.error("device must be its full 32-character UUID")
+    if (args.allow_undervoltage or args.pi3_low_memory) and not args.device:
+        parser.error("device-test overrides require --device")
     source = args.source.resolve(strict=True)
     if not (source / "balena.yml").is_file() or not (source / "docker-compose.yml").is_file():
         raise ValueError("sample source is missing its App manifest or Compose file")
     sample = json.loads((source / "sample.json").read_text())
-    if sample != {"run_id": args.run_id, "architecture": TARGETS[args.fleet][0],
-                  "acceleration": "kvm", "volume": "anyvm-sample-" + args.run_id}:
+    expected = {"run_id": args.run_id, "architecture": TARGETS[args.fleet][0],
+                "acceleration": "kvm", "volume": "anyvm-sample-" + args.run_id}
+    if args.pi3_low_memory:
+        expected["memory_profile"] = "pi3-low"
+    if sample != expected:
         raise ValueError("sample identity, architecture or acceleration does not match the fleet")
-    original = preflight(args.fleet, args.device) if args.device else None
+    original = (preflight(args.fleet, args.device, args.allow_undervoltage, args.pi3_low_memory)
+                if args.device else None)
     note = "anyvm-hello-sample-" + args.run_id
     if any(item.get("note") == note for item in data("release", "list", args.fleet)):
         raise ValueError("a draft with this run ID already exists")
@@ -204,7 +228,8 @@ def main():
     print(f"DRAFT_RELEASE fleet={args.fleet} commit={trial['commit']} id={trial['id']}", flush=True)
     if not args.device:
         return
-    test_device(args.fleet, args.device, original, trial, args.run_id, args.timeout)
+    test_device(args.fleet, args.device, original, trial, args.run_id, args.timeout,
+                args.allow_undervoltage, args.pi3_low_memory)
 
 
 if __name__ == "__main__":

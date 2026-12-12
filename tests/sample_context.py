@@ -14,9 +14,11 @@ from prepare_guest import digest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def create(image, architecture, acceleration, output, run_id):
+def create(image, architecture, acceleration, output, run_id, pi3_low_memory=False):
     if not re.fullmatch(r"[a-z0-9]{8,32}", run_id):
         raise ValueError("run ID must contain 8–32 lowercase letters or digits")
+    if pi3_low_memory and (architecture != "arm64" or acceleration != "kvm"):
+        raise ValueError("the Pi 3 low-memory profile requires ARM64 and KVM")
     image = image.resolve(strict=True)
     if output.exists():
         raise FileExistsError(f"refusing to overwrite {output}")
@@ -46,6 +48,8 @@ def create(image, architecture, acceleration, output, run_id):
     (output / "Dockerfile.local").write_text(template.replace("%%BALENA_ARCH%%", host))
     guest_arch = "x86_64" if architecture == "amd64" else "aarch64"
     volume = "anyvm-sample-" + run_id
+    container_memory = "640m" if pi3_low_memory else "1536m"
+    guest_memory = "384" if pi3_low_memory else "512"
     device = "    devices:\n      - /dev/kvm:/dev/kvm\n" if acceleration == "kvm" else ""
     compose = f'''version: "2.4"
 
@@ -57,7 +61,7 @@ services:
     restart: "no"
     read_only: true
     network_mode: "none"
-    mem_limit: 1536m
+    mem_limit: {container_memory}
     cpu_quota: 200000
     stop_grace_period: 330s
     tmpfs:
@@ -77,7 +81,7 @@ services:
       ANYVM_BASE_URL: "https://localhost:18443/guest.qcow2"
       ANYVM_BASE_SHA512: "{digest(image)}"
       ANYVM_BASE_SIZE: "{image.stat().st_size}"
-      ANYVM_MEMORY_MB: "512"
+      ANYVM_MEMORY_MB: "{guest_memory}"
       ANYVM_CPUS: "1"
       ANYVM_READINESS_TIMEOUT: "1800"
       ANYVM_FORWARD_PORTS: "18081:8080,18082:8081"
@@ -113,10 +117,13 @@ data:
   supportedDeviceTypes:
     - {device_type}
 ''')
-    (output / "sample.json").write_text(json.dumps({
+    sample = {
         "run_id": run_id, "architecture": architecture, "acceleration": acceleration,
         "volume": volume,
-    }, sort_keys=True) + "\n")
+    }
+    if pi3_low_memory:
+        sample["memory_profile"] = "pi3-low"
+    (output / "sample.json").write_text(json.dumps(sample, sort_keys=True) + "\n")
     print(f"run_id={run_id} volume={volume} architecture={architecture} acceleration={acceleration}")
 
 
@@ -127,8 +134,11 @@ def main():
     parser.add_argument("--acceleration", choices=("kvm", "tcg"), required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--run-id", default=uuid.uuid4().hex)
+    parser.add_argument("--pi3-low-memory", action="store_true",
+                        help="use the experimental 384 MiB guest/640 MiB container profile")
     args = parser.parse_args()
-    create(args.image, args.architecture, args.acceleration, args.output, args.run_id)
+    create(args.image, args.architecture, args.acceleration, args.output, args.run_id,
+           args.pi3_low_memory)
 
 
 if __name__ == "__main__":
