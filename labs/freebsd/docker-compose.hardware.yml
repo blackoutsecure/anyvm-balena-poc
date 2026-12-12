@@ -1,0 +1,38 @@
+version: "2.4"
+
+services:
+  freebsd:
+    volumes:
+      - hardware-client-tls:/run/guest-hardware-tls:ro
+  hardware:
+    build:
+      context: ../..
+      dockerfile: labs/freebsd/Dockerfile
+      args:
+        TARGETPLATFORM: linux/amd64
+        TARGETARCH: amd64
+        BASE_IMAGE_DIGEST: sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f
+    entrypoint:
+      - /usr/bin/tini
+      - --
+      - /usr/bin/python3
+      - /opt/freebsd-balena-poc/scripts/hardware-sidecar.py
+    restart: "no"
+    read_only: true
+    healthcheck:
+      disable: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    volumes:
+      - hardware-tls:/run/hardware-tls:ro
+    environment:
+      POC_HW_ENABLE: "0"
+      POC_HW_METADATA: "0"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  hardware-tls: {}
+  hardware-client-tls: {}

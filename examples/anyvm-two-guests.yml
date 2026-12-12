@@ -1,0 +1,40 @@
+version: "2.4"
+
+services:
+  vm-one: &vm
+    build:
+      context: ..
+      dockerfile: Dockerfile.anyvm.template
+    restart: "no"
+    read_only: true
+    mem_limit: 2g
+    cpu_quota: 200000
+    environment:
+      ANYVM_READINESS_PORT: "8080"
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+      - /run/anyvm-state:rw,noexec,nosuid,nodev,size=256m,mode=0700
+    stop_grace_period: 330s
+    devices:
+      - /dev/kvm:/dev/kvm
+    volumes:
+      - vm-one-data:/data
+    networks:
+      - guests
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      io.balena.features.requires.sw.supervisor: ">=14.10.11"
+  vm-two:
+    <<: *vm
+    volumes:
+      - vm-two-data:/data
+
+networks:
+  guests: {}
+
+volumes:
+  vm-one-data: {}
+  vm-two-data: {}

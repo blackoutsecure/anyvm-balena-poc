@@ -1,8 +1,12 @@
 .git
 .github
+.work
 tests
 examples
 assets
+pocs
+labs/*/tests
+labs/*/artifacts
 logo.svg
 logo.png
 scripts/anyvm-profile.py

@@ -1,0 +1,32 @@
+version: "2.4"
+
+services:
+  freebsd:
+    build:
+      context: ../..
+      dockerfile: labs/freebsd/Dockerfile
+      args:
+        TARGETPLATFORM: linux/amd64
+        TARGETARCH: amd64
+        BASE_IMAGE_DIGEST: sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    stop_grace_period: 330s
+    devices:
+      - /dev/kvm:/dev/kvm
+    volumes:
+      - freebsd-data:/data
+    environment:
+      POC_VM_ACCEL: kvm
+      POC_REQUIRE_KVM: "1"
+      POC_RUN_DIR: "${POC_RUN_DIR}"
+      POC_GUEST_METADATA: "${POC_GUEST_METADATA}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  freebsd-data: {}

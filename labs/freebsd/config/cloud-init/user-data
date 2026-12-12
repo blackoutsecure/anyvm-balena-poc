@@ -1,0 +1,112 @@
+#!/bin/sh
+set -eu
+
+install -d -m 0755 /usr/local/bin /usr/local/etc/rc.d /var/db/freebsd-balena-poc
+
+cat > /usr/local/bin/freebsd-poc-boot <<'POC_BOOT'
+#!/bin/sh
+set -eu
+
+state_dir=/var/db/freebsd-balena-poc
+mkdir -p "$state_dir"
+
+count=0
+if [ -s "$state_dir/boot-count" ]; then
+  count=$(cat "$state_dir/boot-count")
+fi
+count=$((count + 1))
+printf '%s\n' "$count" > "$state_dir/boot-count"
+
+kernel_release=$(uname -r)
+architecture=$(uname -m)
+ready_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+ipv4=$(ifconfig vtnet0 2>/dev/null | awk '/inet / { print $2; exit }')
+if [ -z "$ipv4" ]; then
+  ipv4="unavailable"
+fi
+
+network_egress=fail
+if command -v fetch >/dev/null 2>&1 &&
+   fetch -T 15 -q -o /dev/null https://download.freebsd.org/ 2>/dev/null; then
+  network_egress=pass
+fi
+
+metadata_present=false
+metadata_sha256=""
+if [ -f "$state_dir/balena.json" ]; then
+  metadata_present=true
+  metadata_sha256=$(sha256 -q "$state_dir/balena.json")
+fi
+
+cat > "$state_dir/ready.json" <<EOF
+{"status":"ready","guest_os":"FreeBSD","kernel_release":"$kernel_release","architecture":"$architecture","ipv4":"$ipv4","network_egress":"$network_egress","boot_count":$count,"ready_at":"$ready_at","metadata_present":$metadata_present,"metadata_sha256":"$metadata_sha256"}
+EOF
+
+marker="FREEBSD_POC_READY boot_count=$count kernel=$kernel_release arch=$architecture ipv4=$ipv4 network_egress=$network_egress"
+for terminal in /dev/ttyu0 /dev/ttyS0 /dev/console; do
+  if [ -c "$terminal" ]; then
+    printf '%s\n' "$marker" > "$terminal" 2>/dev/null || true
+  fi
+done
+
+exit 0
+POC_BOOT
+
+cat > /usr/local/bin/freebsd-poc-http <<'POC_HTTP'
+#!/bin/sh
+
+body=$(cat /var/db/freebsd-balena-poc/ready.json 2>/dev/null)
+if [ -z "$body" ]; then
+  body='{"status":"starting"}'
+  status='503 Service Unavailable'
+else
+  status='200 OK'
+fi
+
+length=$(printf '%s' "$body" | wc -c | tr -d ' ')
+printf 'HTTP/1.1 %s\r\nContent-Type: application/json\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' \
+  "$status" "$length" "$body"
+POC_HTTP
+
+cat > /usr/local/etc/rc.d/freebsd_poc <<'POC_RC'
+#!/bin/sh
+#
+# PROVIDE: freebsd_poc
+# REQUIRE: NETWORKING
+# BEFORE: inetd
+# KEYWORD: shutdown
+
+. /etc/rc.subr
+
+name="freebsd_poc"
+rcvar="freebsd_poc_enable"
+start_cmd="${name}_start"
+
+freebsd_poc_start()
+{
+  /usr/local/bin/freebsd-poc-boot
+}
+
+load_rc_config "$name"
+run_rc_command "$1"
+POC_RC
+
+chmod 0755 /usr/local/bin/freebsd-poc-boot \
+  /usr/local/bin/freebsd-poc-http \
+  /usr/local/etc/rc.d/freebsd_poc
+
+sysrc freebsd_poc_enable=YES >/dev/null
+if ! grep -q '^freebsd-poc-http[[:space:]]' /etc/services 2>/dev/null; then
+  printf '%s\n' 'freebsd-poc-http 8080/tcp' >> /etc/services
+fi
+if ! grep -q '^freebsd-poc-http[[:space:]]' /etc/inetd.conf 2>/dev/null; then
+  printf '%s\n' \
+    'freebsd-poc-http stream tcp nowait nobody /usr/local/bin/freebsd-poc-http freebsd-poc-http' \
+    >> /etc/inetd.conf
+fi
+sysrc inetd_enable=YES >/dev/null
+
+service inetd restart >/dev/null 2>&1 || service inetd start >/dev/null
+printf '%s\n' \
+  'FREEBSD_POC_CONFIGURED waiting-for-post-firstboot-reboot' \
+  > /dev/console 2>/dev/null || true

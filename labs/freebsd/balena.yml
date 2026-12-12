@@ -1,0 +1,26 @@
+name: BlackOut Secure FreeBSD VM POC
+type: sw.application
+description: >-
+  Headless official FreeBSD amd64 VM under QEMU for research on generic x86-64
+  balenaOS. Retained as a standalone research lab; use the root AnyVM App
+  for new deployments. Requires /dev/kvm and user-mode networking.
+version: 0.1.0
+joinable: false
+assets:
+  repository:
+    type: blob.asset
+    data:
+      url: https://github.com/blackoutsecure/anyvm-balena-poc
+  logo:
+    type: blob.asset
+    data:
+      url: https://raw.githubusercontent.com/blackoutsecure/anyvm-balena-poc/main/logo.svg
+data:
+  defaultDeviceType: generic-amd64
+  supportedDeviceTypes:
+    - generic-amd64
+  applicationEnvironmentVariables:
+    - POC_VM_ACCEL: kvm
+    - POC_REQUIRE_KVM: "1"
+    - POC_RUN_DIR: /data/vm
+    - POC_GUEST_METADATA: "0"

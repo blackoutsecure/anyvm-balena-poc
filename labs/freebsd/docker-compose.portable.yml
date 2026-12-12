@@ -1,0 +1,31 @@
+services:
+  freebsd:
+    platform: linux/arm64
+    build:
+      context: ../..
+      dockerfile: labs/freebsd/Dockerfile
+      args:
+        TARGETPLATFORM: linux/arm64
+        TARGETARCH: arm64
+        BASE_IMAGE_DIGEST: sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    stop_grace_period: 330s
+    volumes:
+      - portable-data:/data
+    environment:
+      POC_VM_ACCEL: tcg,thread=multi
+      POC_REQUIRE_KVM: "0"
+      POC_VM_MEMORY_MB: "384"
+      POC_VM_CPUS: "1"
+      POC_VM_BOOT_TIMEOUT: "14400"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      start_period: 14400s
+
+volumes:
+  portable-data: {}

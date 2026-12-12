@@ -39,6 +39,26 @@ until configured. ARM64 remains experimental; the Raspberry Pi 3 KVM test
 used a non-default low-memory profile and reported undervoltage. It does not
 validate the listed ARM64 device types.
 
+## Repository layout
+
+This repository is the single maintained source for the generalized balena App.
+The root `balena.yml`, `docker-compose.yml` and `Dockerfile.anyvm.template`
+remain the balenaHub deployment entry point. Run a new workload by supplying
+an approved guest image and readiness service, not by forking the runtime.
+
+| Path | Purpose |
+| --- | --- |
+| `container/`, `scripts/anyvm-profile.py` | Shared catalog, image verification, guest configuration, storage and lifecycle |
+| [`examples/anyvm-two-guests.yml`](examples/anyvm-two-guests.yml) | Two independently configured guests using the same image build and separate data volumes |
+| [`scripts/package-marketplace.rb`](scripts/package-marketplace.rb) | Local, self-contained App or Block source export for an approved destination |
+| [`labs/freebsd/`](labs/freebsd/README.md) | Original direct FreeBSD lab, including state tools and the optional authenticated hardware sidecar |
+| [`pocs/balena-actions-runner/`](pocs/balena-actions-runner/README.md) | Opt-in runner/hosted balenaOS experiments; not deployed as part of the App |
+
+The migration imports the reusable source and tests, not the former internal
+repository's history, captured device evidence or private orchestration.
+There is no change to fleet assignment, existing data volumes, image
+redistribution terms or selected balenaHub release.
+
 ## How it works
 
 ![AnyVM on balena process: deploy the disabled app, supply a verified guest image, then boot and check readiness on the device.](assets/anyvm-balena-process.svg)
@@ -115,11 +135,12 @@ volume upgrades or restores on hardware.
 The Ubuntu-based v0.1.8 direct-launch candidate passed the Debian 13/ARM64 fixture
 under native-ARM64-host TCG: HTTP identity/readiness, clean shutdown, a second
 boot with a clean-stop marker, and an independent stopped-volume restore.
-A separate local TCG drill booted a verified copy of that v0.1.8 guest state
-under the Debian QEMU 10.0.13 runtime without changing the stopped source.
-Two subsequent temporary boots started fresh without changing the copied
-persistent files. These are local container tests, not hardware upgrade
-or restore acceptance.
+The later [offline upgrade drill](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/48993008679)
+booted verified copies of v0.1.8 Debian 13 guest state under QEMU 10.0.13 on
+native AMD64 and ARM64 hosts using TCG. It verified clean shutdown, unchanged
+source volumes and fresh temporary boots without modifying the persistent
+guest files. These are container tests, not hardware upgrade or restore
+acceptance.
 
 The candidate also passed Debian 13/AMD64 boot, HTTP readiness and a managed
 KVM service restart on the disposable generic-amd64 device. The guest reported
@@ -456,6 +477,26 @@ are reviewed; then set it to `1` and deploy the draft to that device. The
 service fails closed without configuration or its explicitly selected host/guest
 contract. Variables can
 restart a service; use a maintenance window and preserve guest state.
+
+The [two-guest example](examples/anyvm-two-guests.yml) uses the same adapter
+for both services. To use it in a separate deployment, place it at that source
+root as `docker-compose.yml` and change its build context from `..` to `.`.
+Keep the volumes separate, set variables at service scope, and budget the
+host for both guests. Neither is enabled by default. For native KVM, each
+guest architecture must match the fleet's host architecture.
+
+To export a local source package for a curated App or reusable Block:
+
+```sh
+ruby scripts/package-marketplace.rb --kind block --arch arm64 \
+  --repository https://github.com/example/anyvm-block \
+  --output .work/arm64-block
+```
+
+The exporter copies the canonical runtime and Compose contract without
+uploading anything. Review the generated source before publishing it to the
+separate destination. Consuming Apps should pin a reviewed Block image and
+keep each guest's identity, volume and service settings explicit.
 
 ## balena service variables and AnyVM options
 
@@ -881,6 +922,10 @@ intended deployment workflow; a Hub display version does not pin the source
 fetched by a deploy button.
 
 ## Local checks
+
+Run `make test` for the App and the unbundled FreeBSD lab. These checks need
+Python 3, Ruby, OpenSSL and `jq`; the App's hosted guest acceptance additionally
+requires Docker and runs only disposable fixtures.
 
 ```sh
 python3 -m unittest discover -s tests

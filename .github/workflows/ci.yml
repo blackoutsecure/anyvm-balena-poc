@@ -27,6 +27,13 @@ jobs:
       - run: python3 -m unittest discover -s tests -v
       - run: ruby tests/validate_manifest.rb
       - run: docker compose -f docker-compose.yml config -q
+      - name: Check unbundled labs and multi-guest example
+        if: matrix.balena_arch == 'amd64'
+        run: |
+          make -C labs/freebsd test
+          docker compose -f examples/anyvm-two-guests.yml config -q
+          docker compose -f labs/freebsd/docker-compose.yml \
+            -f labs/freebsd/docker-compose.hardware.yml config -q
       - name: Build and verify the host-architecture image
         env:
           BALENA_ARCH: ${{ matrix.balena_arch }}
