@@ -63,7 +63,8 @@ def check_frame(path, *, guest_pattern=False):
                 expected = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 1, 1)]
                 if any(not (channel >= 64 if active else channel < 48)
                        for rgb, mask in zip(actual, expected) for channel, active in zip(rgb, mask)):
-                    raise AssertionError(f"expected guest-drawn red, green, blue and cyan; got {actual}")
+                    raise AssertionError(
+                        f"expected guest-drawn red, green, blue and cyan in {width}x{height}; got {actual}")
 
 
 def main():

@@ -20,21 +20,29 @@ VT_ACTIVATE = 0x5606
 VT_WAITACTIVE = 0x5607
 
 
-def draw_test_pattern():
+def draw_test_pattern(console):
+    rows, columns = termios.tcgetwinsize(console)
+    if rows < 8 or columns < 8:
+        raise RuntimeError(f"guest has no usable video console: {columns}x{rows}")
+    left = " " * (columns // 2)
+    right = " " * (columns - len(left) - 1)
+    pattern = ["\x1b[0m\x1b[2J\x1b[?25l"]
+    for row in range(1, rows + 1):
+        first, second = (41, 42) if row <= rows // 2 else (44, 46)
+        pattern.append(f"\x1b[{row};1H\x1b[{first}m{left}\x1b[{second}m{right}")
+    console.write("".join(pattern) + "\x1b[0m")
+    console.flush()
+
+
+def show_test_pattern(stopped):
     # Use a VT without a login prompt so getty cannot overwrite the test pattern.
     with open("/dev/tty8", "w", encoding="ascii") as console:
         fcntl.ioctl(console, VT_ACTIVATE, 8)
         fcntl.ioctl(console, VT_WAITACTIVE, 8)
-        rows, columns = termios.tcgetwinsize(console)
-        if rows < 8 or columns < 8:
-            raise RuntimeError(f"guest has no usable video console: {columns}x{rows}")
-        left = " " * (columns // 2)
-        right = " " * (columns - len(left) - 1)
-        pattern = ["\x1b[0m\x1b[2J\x1b[?25l"]
-        for row in range(1, rows + 1):
-            first, second = (41, 42) if row <= rows // 2 else (44, 46)
-            pattern.append(f"\x1b[{row};1H\x1b[{first}m{left}\x1b[{second}m{right}")
-        console.write("".join(pattern) + "\x1b[0m")
+        while not stopped.is_set():
+            # The kernel can switch framebuffer modes after VT activation.
+            draw_test_pattern(console)
+            stopped.wait(1)
 
 
 def power_button_watched(input_root=Path("/sys/class/input"), proc_root=Path("/proc")):
@@ -107,8 +115,6 @@ def main():
     args = parser.parse_args()
     # logind can start before it opens the ACPI power-button input.
     wait_for_power_button()
-    if args.graphics:
-        draw_test_pattern()
     previous = json.loads(STATE.read_text()) if STATE.exists() else {}
     state = {
         "boot": previous.get("boot", 0) + 1,
@@ -132,6 +138,8 @@ def main():
     stopped = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stopped.set())
     signal.signal(signal.SIGINT, lambda *_: stopped.set())
+    if args.graphics:
+        threading.Thread(target=show_test_pattern, args=(stopped,), daemon=True).start()
     with create_server(("0.0.0.0", 8080), "Debian", args.architecture) as hello:
         with HTTPServer(("0.0.0.0", 8081), StateHandler) as status:
             servers = (hello, status)
