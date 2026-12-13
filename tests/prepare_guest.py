@@ -33,7 +33,7 @@ def quote(value):
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def prepare(architecture, output, source=None):
+def prepare(architecture, output, source=None, *, graphics=False):
     output = output.resolve()
     if output.exists():
         raise FileExistsError(f"refusing to overwrite {output}")
@@ -61,12 +61,14 @@ def prepare(architecture, output, source=None):
         guest = temp / "guest.qcow2"
         shutil.copyfile(original, guest)
         unit = temp / "anyvm-acceptance.service"
+        graphics_option = " --graphics" if graphics else ""
         unit.write_text(
             "[Unit]\nDescription=Disposable AnyVM acceptance guest\n"
             "Wants=network-online.target\nRequires=systemd-logind.service\n"
             "After=network-online.target systemd-logind.service\n"
             "[Service]\nType=simple\n"
-            f"ExecStart=/usr/bin/python3 /usr/local/lib/anyvm-acceptance/guest_fixture.py --architecture {architecture}\n"
+            f"ExecStart=/usr/bin/python3 /usr/local/lib/anyvm-acceptance/guest_fixture.py "
+            f"--architecture {architecture}{graphics_option}\n"
             "TimeoutStopSec=30\nStandardError=journal+console\n"
             "[Install]\nWantedBy=multi-user.target\n"
         )
@@ -109,8 +111,10 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--source", type=Path,
                         help="optional copy of the exact pinned upstream image")
+    parser.add_argument("--graphics", action="store_true",
+                        help="draw the VNC acceptance pattern on the guest's video console")
     args = parser.parse_args()
-    prepare(args.architecture, args.output, args.source)
+    prepare(args.architecture, args.output, args.source, graphics=args.graphics)
 
 
 if __name__ == "__main__":

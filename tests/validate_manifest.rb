@@ -31,6 +31,12 @@ data = manifest.fetch("data")
 devices = data.fetch("supportedDeviceTypes")
 abort "Default device must be listed exactly once" unless devices.is_a?(Array) &&
   devices.count(data["defaultDeviceType"]) == 1 && devices.uniq == devices
+readme = File.read(File.join(root, "README.md"))
+hardware_section = readme.split("### Host architectures and selectable devices\n", 2).fetch(1)
+  .split("\n## Configuration", 2).fetch(0)
+documented_devices = hardware_section.scan(/^\| [^|\n]+ \| `([^`]+)` \|/).flatten
+abort "README hardware table must match App device types" unless
+  documented_devices.size == devices.size && documented_devices.to_set == devices.to_set
 variables = data.fetch("applicationEnvironmentVariables")
 abort "Environment defaults must be a list" unless variables.is_a?(Array)
 names = Set.new
@@ -52,11 +58,21 @@ storage = variables.find { |entry| entry.key?("ANYVM_STATE_MODE") }
 abort "The App must default to persistent state" unless storage && storage.values.first == "persistent"
 %w[ANYVM_RELEASE ANYVM_BASE_URL ANYVM_BASE_SHA512 ANYVM_BASE_SIZE].each do |name|
   entry = variables.find { |item| item.key?(name) }
-  abort "The App must not select an unreviewed image by default" unless entry && entry[name] == ""
+  abort "Stock selection must leave release and custom-image fields unset" unless entry && entry[name] == ""
 end
 compose = YAML.safe_load(File.read(File.join(__dir__, "..", "docker-compose.yml")))
 service = compose.fetch("services").fetch("anyvm")
 abort "The App must retain its named data volume" unless service.fetch("volumes").include?("anyvm-data:/data")
 abort "The App needs bounded temporary state" unless service.fetch("tmpfs").include?(
   "/run/anyvm-state:rw,noexec,nosuid,nodev,size=256m,mode=0700")
+downstream = YAML.safe_load(File.read(File.join(root, "examples/downstream-app.compose.yml")))
+downstream_service = downstream.fetch("services").fetch("anyvm")
+abort "Downstream example must reference the adapter submodule" unless downstream_service["build"] == {
+  "context" => "./anyvm-adapter", "dockerfile" => "Dockerfile.anyvm.template"
+}
+abort "Downstream service must retain the canonical runtime contract" unless
+  downstream_service.reject { |key, _| key == "build" } == service.reject { |key, _| key == "build" }
+%w[networks volumes].each do |key|
+  abort "Downstream example must retain canonical #{key}" unless downstream[key] == compose[key]
+end
 puts "App manifest and storage settings match the documented defaults"

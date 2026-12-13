@@ -27,6 +27,8 @@ on:
         description: Test an offline restore from the pinned Ubuntu v0.1.8 baseline
         type: boolean
         default: false
+  schedule:
+    - cron: "41 6 * * 1"
 
 permissions:
   contents: read
@@ -65,8 +67,8 @@ jobs:
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/repo,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/anyvm-guest,dst=/out" \
             anyvm-guest-tools python3 /repo/tests/prepare_guest.py \
-              --architecture "$ARCHITECTURE" --output /out/guest.qcow2
-      - name: Boot, restore and verify both storage modes
+              --architecture "$ARCHITECTURE" --output /out/guest.qcow2 --graphics
+      - name: Verify guest boot, VNC graphics, restore and both storage modes
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
           COMPARE_WITH_V018: ${{ inputs.compare_with_v018 }}
@@ -83,5 +85,24 @@ jobs:
             BASELINE_ARGS=(--baseline-context "$RUNNER_TEMP/anyvm-baseline")
           fi
           python3 tests/local_acceptance.py \
-            --context "$RUNNER_TEMP/anyvm-sample" --run-id "$RUN_ID" --timeout 1200 \
+            --context "$RUNNER_TEMP/anyvm-sample" --run-id "$RUN_ID" --timeout 1200 --graphics \
             "${BASELINE_ARGS[@]}"
+      - name: Boot a stock OS using only its selector
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          BALENA_ARCH="$ARCHITECTURE"
+          if [[ "$ARCHITECTURE" == arm64 ]]; then BALENA_ARCH=aarch64; fi
+          sed "s/%%BALENA_ARCH%%/$BALENA_ARCH/g" Dockerfile.anyvm.template > "$RUNNER_TEMP/stock.Dockerfile"
+          docker build --quiet --platform "linux/$ARCHITECTURE" \
+            -f "$RUNNER_TEMP/stock.Dockerfile" -t anyvm-stock:acceptance .
+          python3 tests/stock_acceptance.py --image anyvm-stock:acceptance \
+            --architecture "$ARCHITECTURE" --report-dir "$RUNNER_TEMP/stock-reports"
+      - name: Preserve stock-image boot evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: stock-guest-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/stock-reports/
+          if-no-files-found: warn
+          retention-days: 14

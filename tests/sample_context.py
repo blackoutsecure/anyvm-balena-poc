@@ -33,6 +33,8 @@ def create(image, architecture, acceleration, output, run_id, pi3_low_memory=Fal
     installer = "container/install-anyvm-packages.sh"
     if (runtime_source / installer).is_file():
         runtime_files.append(installer)
+    if (runtime_source / "container/anyvm_images.py").is_file():
+        runtime_files.append("container/anyvm_images.py")
     for relative in runtime_files:
         target = output / relative
         target.parent.mkdir(parents=True, exist_ok=True)

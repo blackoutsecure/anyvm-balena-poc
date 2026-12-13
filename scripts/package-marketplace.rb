@@ -73,7 +73,7 @@ begin
   files = %w[scripts/qmp-command.py scripts/lib/balena.py logo.svg .dockerignore]
   files += if anyvm
             %w[Dockerfile.anyvm.template container/install-anyvm-packages.sh
-               container/anyvm.py container/anyvm_catalog.py
+               container/anyvm.py container/anyvm_catalog.py container/anyvm_images.py
                scripts/anyvm-health.py scripts/anyvm-profile.py]
           else
             %w[Dockerfile container/entrypoint.sh
@@ -140,6 +140,20 @@ begin
     does not pin the source fetched for a new deployment.
     #{anyvm ? <<~ANYVM : "This historical FreeBSD lab requires native x86-64 KVM and is separate from the maintained AnyVM App."}
     ## Quick start
+
+    Set these `anyvm` service variables in balenaCloud:
+
+    ```env
+    ANYVM_OS=debian
+    ANYVM_ENABLE_EXPERIMENTAL=1
+    ```
+
+    The adapter downloads and verifies a ready-to-boot image from AnyVM's pinned
+    builder for #{options[:arch]}. No image preparation or URL is needed.
+    Stock health checks QEMU, not applications inside the guest.
+    Use a fresh volume when selecting a different OS.
+
+    ### Custom images (optional)
 
     Bring a reviewed, installed standalone #{options[:arch]} qcow2, not an ISO,
     compressed archive or board-specific disk. The guest must already provide

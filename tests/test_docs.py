@@ -6,7 +6,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "container"))
-from anyvm_catalog import GUESTS, VARIABLES
+from anyvm_catalog import CATALOG, VARIABLES
 
 
 def headings(markdown):
@@ -23,11 +23,26 @@ class DocumentationContract(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)), "duplicate variable rows")
         self.assertEqual(set(names), set(VARIABLES))
         guest_table = readme.split("## Supported guests\n", 1)[1].split("### What has actually passed", 1)[0]
-        selectors = {
-            name for row in guest_table.splitlines() if row.startswith("| `")
-            for name in re.findall(r"`([a-z0-9]+)`", row.split("|")[1])
-        }
-        self.assertEqual(selectors, set(GUESTS))
+        rows = [row.split("|")[1:-1] for row in guest_table.splitlines()
+                if row.startswith("| `")]
+        self.assertEqual(len(rows), len(CATALOG))
+        selectors = set()
+        for selector, identity, amd64, aarch64, tcg in rows:
+            match = re.fullmatch(r"\s*`([^`]+)`(?:\[\^[\w-]+\])?\s*", selector)
+            self.assertIsNotNone(match, selector)
+            guest = match.group(1)
+            self.assertNotIn(guest, selectors)
+            selectors.add(guest)
+            expected_identity, expected_kvm, expected_tcg = CATALOG[guest]
+            self.assertEqual(
+                identity.strip(),
+                f"[`{expected_identity}`](https://anyvm.org/docs/guests.html#{guest}) · "
+                f"[builder](https://github.com/anyvm-org/{guest}-builder)",
+            )
+            for value, arch in ((amd64, "x86_64"), (aarch64, "aarch64")):
+                self.assertEqual(value.strip(), "✅" if arch in expected_kvm else "❌")
+            self.assertEqual(set(re.findall(r"`([^`]+)`", tcg)), set(expected_tcg))
+        self.assertEqual(selectors, set(CATALOG))
 
     def test_readme_local_links_and_marketplace_anchors_resolve(self):
         canonical = "https://github.com/blackoutsecure/anyvm-balena-poc"

@@ -4,8 +4,9 @@ These files preserve the optional GitHub Actions runner and hosted balenaOS
 VM experiments. They are not used by the AnyVM App and are not wired to
 automatic runner registration or self-hosted repository jobs.
 
-The manual [Runner image checks](../../.github/workflows/runner-checks.yml)
-workflow builds the image on native AMD64 and ARM64 GitHub-hosted runners,
+The [Runner image checks](../../.github/workflows/runner-checks.yml)
+workflow runs on runner-source/workflow changes, weekly and manually. It builds
+the image on native AMD64 and ARM64 GitHub-hosted runners,
 checks its version and confirms invalid registration inputs fail without
 network access. It does not register a runner, need a registration token or
 contact a fleet. Core CI also checks the shell syntax, Compose configuration

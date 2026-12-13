@@ -387,7 +387,7 @@ class RuntimeContract(unittest.TestCase):
             {"ANYVM_DEBUG": "yes"},
             {"ANYVM_ENABLE_IPV6": "true"},
             {"ANYVM_QEMU_ARGS": "-net nic"},
-            {"ANYVM_VNC": "0"},
+            {"ANYVM_VNC": "yes"},
             {"ANYVM_VER": "latest"},
         ):
             with self.subTest(overrides=overrides), self.assertRaises(ValueError):

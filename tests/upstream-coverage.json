@@ -1,0 +1,33 @@
+{
+  "columns": ["x86_64", "aarch64", "riscv64", "powerpc64", "sparc64", "s390x", "loongarch64"],
+  "guests": {
+    "freebsd": ["x86_64", "aarch64", "riscv64", "powerpc64"],
+    "hardenedbsd": ["x86_64"],
+    "hyprbsd": ["x86_64"],
+    "openbsd": ["x86_64", "aarch64", "riscv64", "sparc64"],
+    "netbsd": ["x86_64", "aarch64", "riscv64", "powerpc64", "sparc64"],
+    "dragonflybsd": ["x86_64"],
+    "midnightbsd": ["x86_64"],
+    "ghostbsd": ["x86_64"],
+    "nextbsd": ["x86_64", "aarch64"],
+    "opnsense": ["x86_64"],
+    "solaris": ["x86_64"],
+    "omnios": ["x86_64"],
+    "openindiana": ["x86_64"],
+    "tribblix": ["x86_64"],
+    "ubuntu": ["x86_64", "aarch64", "riscv64", "powerpc64", "s390x"],
+    "debian": ["x86_64", "aarch64", "riscv64", "powerpc64"],
+    "openeuler": ["x86_64", "aarch64", "riscv64", "loongarch64"],
+    "rockylinux": ["x86_64", "aarch64", "powerpc64", "s390x"],
+    "almalinux": ["x86_64", "aarch64", "powerpc64", "s390x"],
+    "alpine": ["x86_64", "aarch64", "riscv64"],
+    "blissos": ["x86_64"],
+    "haiku": ["x86_64"],
+    "hurd": ["x86_64"],
+    "plan9": ["x86_64"],
+    "reactos": ["x86_64"],
+    "libernt": ["x86_64", "aarch64"],
+    "riscos": ["aarch64"],
+    "redox": ["x86_64"]
+  }
+}

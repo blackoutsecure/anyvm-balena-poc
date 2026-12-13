@@ -61,7 +61,7 @@ case "${1-}" in
         rm -r /var/lib/apt/lists
         apt update
         apt upgrade -y --no-install-recommends
-        set -- python3 ipxe-qemu seabios
+        set -- python3 ipxe-qemu seabios zstd xz-utils
         for package in $qemu_packages; do set -- "$@" "$package=$qemu"; done
         for package in $firmware_packages; do set -- "$@" "$package=$firmware"; done
         apt install -y --no-install-recommends "$@"

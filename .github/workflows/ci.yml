@@ -3,35 +3,52 @@ name: Preview checks
 on:
   push:
   pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 6 * * 1"
+  repository_dispatch:
+    types: [anyvm-updated]
 
 permissions:
   contents: read
 
 jobs:
-  contracts:
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-latest
-            balena_arch: amd64
-            image_arch: amd64
-          - runner: ubuntu-24.04-arm
-            balena_arch: aarch64
-            image_arch: arm64
-    runs-on: ${{ matrix.runner }}
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: make test-core
+      - id: matrix
+        name: Require CI host coverage for every manifest device type
+        run: |
+          MATRIX=$(ruby -ryaml -rjson -e \
+            'puts JSON.generate(YAML.safe_load(File.read("balena.yml")))' \
+            | python3 tests/coverage_matrix.py --matrix)
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+
+  contracts:
+    needs: plan
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: docker compose -f docker-compose.yml config -q
       - name: Check unbundled labs and multi-guest example
         if: matrix.balena_arch == 'amd64'
         run: |
           make -C labs/freebsd test
           docker compose -f examples/anyvm-two-guests.yml config -q
+          docker compose -f examples/downstream-app.compose.yml config -q
           docker compose -f labs/freebsd/docker-compose.yml \
             -f labs/freebsd/docker-compose.hardware.yml config -q
           docker compose -f pocs/balena-actions-runner/docker-compose.yml config -q
@@ -41,18 +58,47 @@ jobs:
           IMAGE_ARCH: ${{ matrix.image_arch }}
         run: |
           sed "s/%%BALENA_ARCH%%/$BALENA_ARCH/g" Dockerfile.anyvm.template > /tmp/anyvm.Dockerfile
-          docker build -f /tmp/anyvm.Dockerfile -t anyvm-balena:contract .
+          docker build --platform "linux/$IMAGE_ARCH" \
+            -f /tmp/anyvm.Dockerfile -t anyvm-balena:contract .
           test "$(docker image inspect -f '{{.Architecture}}' anyvm-balena:contract)" = "$IMAGE_ARCH"
       - name: Check the QEMU and APT security floors
         run: >-
           docker run --rm --network none --read-only --entrypoint /bin/sh
           anyvm-balena:contract /opt/balena-anyvm/install-anyvm-packages.sh --check
-      - run: |
-          docker run --rm -i --network none --read-only --volume /data \
+      - name: Check every mapped guest, architecture and acceleration contract
+        run: |
+          mkdir -p "$RUNNER_TEMP/contract-reports"
+          docker run --rm --network none --read-only --volume /data \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/tests,dst=/tests,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/contract-reports,dst=/reports" \
             --cap-drop ALL --security-opt no-new-privileges:true --entrypoint python3 \
-            anyvm-balena:contract - < tests/upstream_contract.py
+            anyvm-balena:contract /tests/upstream_contract.py \
+            --report /reports/coverage.json 2>&1 | tee "$RUNNER_TEMP/contract-reports/contract.log"
+      - name: Require complete coverage and publish its evidence level
+        if: always()
+        run: |
+          python3 tests/coverage_matrix.py \
+            --summary "$RUNNER_TEMP/contract-reports/coverage.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve contract evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: adapter-contracts-${{ matrix.balena_arch }}
+          path: ${{ runner.temp }}/contract-reports/
+          if-no-files-found: error
+          retention-days: 14
       - name: Probe tagged AnyVM headless interface
         if: matrix.balena_arch == 'amd64'
         run: |
           docker run --rm -i --network none --entrypoint python3 \
             anyvm-balena:contract - /opt/balena-anyvm/upstream.py < tests/upstream_headless.py
+
+  upstream-drift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check live coverage, release version and published asset digest
+        run: python3 tests/upstream_coverage.py --check-live | tee -a "$GITHUB_STEP_SUMMARY"

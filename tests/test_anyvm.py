@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -72,6 +73,7 @@ class Configuration(unittest.TestCase):
             ),
             "ANYVM_FORWARD_PORTS": ("10022:22", "19090:23", "1023:80", "19090:80,19090:443", "bad"),
             "ANYVM_FORWARD_BIND": ("192.168.1.2",),
+            "ANYVM_VNC": ("true", "2", ""),
         }
         for key, values in cases.items():
             for value in values:
@@ -137,6 +139,11 @@ class Configuration(unittest.TestCase):
                 response.read = lambda _size, body=json.dumps(wrong).encode(): body
                 with patch.object(runtime.urllib.request, "build_opener", return_value=opener):
                     self.assertFalse(runtime.guest_readiness(cfg)[0])
+        response.read = lambda _size: b"\xff"
+        with patch.object(runtime.urllib.request, "build_opener", return_value=opener):
+            ready, detail = runtime.guest_readiness(cfg)
+        self.assertFalse(ready)
+        self.assertIn("invalid guest readiness JSON", detail)
 
 
 class Storage(unittest.TestCase):
@@ -216,6 +223,33 @@ class Storage(unittest.TestCase):
 
 
 class QemuBoundary(unittest.TestCase):
+    def test_vnc_is_opt_in_and_only_uses_the_private_socket(self):
+        cfg = runtime.config(settings())
+        self.assertFalse(cfg["vnc"])
+        self.assertEqual(runtime.add_vnc(["-display", "none"], cfg["vnc"], Path("/data/vnc.sock")),
+                         ["-display", "none"])
+        cfg = runtime.config(settings(ANYVM_VNC="1"))
+        self.assertEqual(runtime.add_vnc(["-display", "none"], cfg["vnc"], Path("/data/vnc.sock")),
+                         ["-display", "none", "-vnc", "unix:/data/vnc.sock"])
+
+    def test_vnc_cleanup_only_removes_sockets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "vnc.sock"
+            runtime.remove_vnc_socket(path)
+            path.write_text("keep")
+            with self.assertRaisesRegex(ValueError, "non-socket"):
+                runtime.remove_vnc_socket(path)
+            self.assertEqual(path.read_text(), "keep")
+            path.unlink()
+            path.symlink_to("elsewhere")
+            with self.assertRaisesRegex(ValueError, "non-socket"):
+                runtime.remove_vnc_socket(path)
+            path.unlink()
+            with socket.socket(socket.AF_UNIX) as server:
+                server.bind(str(path))
+            runtime.remove_vnc_socket(path)
+            self.assertFalse(path.exists())
+
     def test_default_drops_all_tcp_management_and_ssh(self):
         normalized = runtime.normalize_qemu(upstream_arguments(), {})
         self.assertNotIn("-chardev", normalized)
@@ -282,6 +316,23 @@ class Lifecycle(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.data = Path(self.temp.name)
+
+    def test_vnc_socket_is_removed_after_supervision_failure(self):
+        cfg = runtime.config(settings(ANYVM_VNC="1"))
+        path = self.data / "vnc.sock"
+
+        def fail_after_start(*_args, **_kwargs):
+            with socket.socket(socket.AF_UNIX) as server:
+                server.bind(str(path))
+            raise RuntimeError("guest failed")
+
+        with patch.object(runtime, "DATA", self.data), \
+                patch.object(runtime, "prepare", return_value=self.data / "disk.qcow2"), \
+                patch.object(runtime, "qemu_command", return_value=["qemu"]), \
+                patch.object(runtime, "supervise", side_effect=fail_after_start):
+            with self.assertRaisesRegex(RuntimeError, "guest failed"):
+                runtime.run_guest(cfg, self.data, None)
+        self.assertFalse(path.exists())
 
     def test_unexpected_success_exit_is_failure_and_cleans_qmp(self):
         with patch.object(runtime.subprocess, "Popen") as popen:

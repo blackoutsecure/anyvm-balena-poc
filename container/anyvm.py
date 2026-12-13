@@ -27,6 +27,7 @@ from anyvm_catalog import (
     QEMU_BINARIES, READINESS_HOST_PORT, SUPPORTED_VARIABLES, UPSTREAM_VERSION,
     canonical_arch,
 )
+from anyvm_images import HTTPSRedirect, acquire
 
 ROOT = Path("/opt/balena-anyvm")
 DATA = Path("/data")
@@ -96,6 +97,7 @@ def config(env):
     release = env.get("ANYVM_RELEASE", "")
     digest = env.get("ANYVM_BASE_SHA512", "")
     url = env.get("ANYVM_BASE_URL", "")
+    custom = any(env.get(name) for name in ("ANYVM_BASE_URL", "ANYVM_BASE_SHA512", "ANYVM_BASE_SIZE"))
     arch = canonical_arch(env.get("ANYVM_GUEST_ARCH", platform.machine()))
     acceleration = env.get("ANYVM_ACCELERATION", "kvm")
     if acceleration not in ("kvm", "tcg"):
@@ -121,14 +123,15 @@ def config(env):
         raise ValueError("ANYVM_ARM_GIC is only applicable to aarch64")
     if arch == "aarch64" and acceleration == "tcg" and gic == "host":
         raise ValueError("TCG cannot use the host GIC; set ANYVM_ARM_GIC=2 or 3")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", release) or release == "latest":
+    if (release or custom) and (
+            not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", release) or release == "latest"):
         raise ValueError("ANYVM_RELEASE must identify a reviewed release, not latest")
     release_prefix = EMULATED_RELEASES.get((guest, arch))
-    if release_prefix and release != release_prefix and not release.startswith(release_prefix + "."):
+    if release and release_prefix and release != release_prefix and not release.startswith(release_prefix + "."):
         raise ValueError(f"{guest}/{arch} is mapped only for release {release_prefix}")
-    if not re.fullmatch(r"[0-9a-f]{128}", digest):
+    if custom and not re.fullmatch(r"[0-9a-f]{128}", digest):
         raise ValueError("ANYVM_BASE_SHA512 must be a reviewed lowercase SHA-512")
-    if (parsed.scheme != "https" or not parsed.hostname or parsed.username
+    if custom and (parsed.scheme != "https" or not parsed.hostname or parsed.username
             or parsed.password or parsed.query or parsed.fragment
             or any(c.isspace() for c in url)):
         raise ValueError("ANYVM_BASE_URL must be HTTPS without credentials, query or fragment")
@@ -142,6 +145,7 @@ def config(env):
             raise ValueError("ANYVM_SEED_PATH requires a plain path under /run/anyvm-seed/ and ANYVM_SEED_SHA512")
     return {
         "os": guest,
+        "image_source": "custom" if custom else "stock",
         "release": release,
         "arch": arch,
         "acceleration": acceleration,
@@ -152,13 +156,14 @@ def config(env):
         "seed_sha512": seed_digest,
         "gic": gic,
         "sha512": digest,
-        "size": integer(env, "ANYVM_BASE_SIZE", "", 1, 64 * 1024**3),
+        "size": integer(env, "ANYVM_BASE_SIZE", "", 1, 64 * 1024**3) if custom else None,
         "url": url,
         "memory": integer(env, "ANYVM_MEMORY_MB", 1024, 256, 2048 if acceleration == "tcg" else 16384),
         "cpus": integer(env, "ANYVM_CPUS", 1 if acceleration == "tcg" else 2, 1, 2 if acceleration == "tcg" else 16),
         "stop_timeout": integer(env, "ANYVM_STOP_TIMEOUT", 300, 1, 300),
         "readiness_port": integer(env, "ANYVM_READINESS_PORT", 8080, 1, 65535),
         "readiness_timeout": integer(env, "ANYVM_READINESS_TIMEOUT", 3600 if acceleration == "tcg" else 1200, 1, 86400),
+        "vnc": boolean(env, "ANYVM_VNC"),
     }
 
 
@@ -183,13 +188,6 @@ def require_host(cfg):
         raise PermissionError("TCG requires Linux x86_64 or a native Linux aarch64 guest/host pair")
     if not Path("/usr/bin", QEMU_BINARIES[cfg["arch"]]).is_file():
         raise PermissionError("the pinned image is missing the required guest emulator")
-
-
-class HTTPSRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, request, response, code, message, headers, new_url):
-        if urllib.parse.urlsplit(new_url).scheme != "https":
-            raise ValueError("guest download refused a non-HTTPS redirect")
-        return super().redirect_request(request, response, code, message, headers, new_url)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -490,6 +488,22 @@ def prepare_firmware(args, cfg, data):
     return args
 
 
+def add_vnc(args, enabled, socket_path):
+    if enabled:
+        return args + ["-vnc", f"unix:{socket_path}"]
+    return args
+
+
+def remove_vnc_socket(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISSOCK(info.st_mode):
+        raise ValueError(f"refusing to remove non-socket VNC path: {path}")
+    path.unlink()
+
+
 def qemu_command(cfg, disk, env, data=DATA):
     result = subprocess.run(launch_command(cfg, disk, data), env=env, cwd=data,
                             capture_output=True, text=True, timeout=60)
@@ -508,6 +522,7 @@ def qemu_command(cfg, disk, env, data=DATA):
     if cfg["debug"]:
         print("\n".join(lines[:-1]), flush=True)
     args = prepare_firmware(normalize_qemu(command[1:], env, data, cfg["arch"]), cfg, data)
+    args = add_vnc(args, cfg["vnc"], DATA / "vnc.sock")
     if STOP.is_set():
         raise InterruptedError("stopped during AnyVM command construction")
     (data / "qemu-command.json").write_text(json.dumps(args) + "\n")
@@ -542,7 +557,7 @@ def guest_readiness(cfg):
         return False, "guest readiness response exceeds 4096 bytes"
     try:
         payload = json.loads(body)
-    except json.JSONDecodeError as error:
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
         return False, f"invalid guest readiness JSON: {error}"
     expected = {
         "status": "ready",
@@ -554,6 +569,21 @@ def guest_readiness(cfg):
     ):
         return False, "guest readiness identity or status does not match the selected profile"
     return True, "ready"
+
+
+def health(cfg):
+    if cfg["image_source"] == "custom":
+        return guest_readiness(cfg)
+    state = json.loads((DATA / "active-state.json").read_text())
+    if not isinstance(state, dict) or not isinstance(state.get("directory"), str):
+        raise ValueError("invalid active VM state metadata")
+    directory = Path(state["directory"])
+    if (directory != DATA and directory.parent != TEMP_STATE) or directory.resolve() != directory:
+        raise ValueError("invalid active VM state directory")
+    status = qmp("query-status", directory)
+    if status.get("return", {}).get("status") != "running":
+        return False, "QEMU is not running"
+    return True, "QEMU is running; guest/application readiness is not checked"
 
 
 def supervise(command, env, timeout, data=DATA, stop=STOP,
@@ -579,7 +609,10 @@ def supervise(command, env, timeout, data=DATA, stop=STOP,
             if not control_ready or (stop.is_set() and not requested):
                 want_stop = stop.is_set()
                 try:
-                    qmp("system_powerdown" if want_stop else "query-status", data)
+                    status = qmp("system_powerdown" if want_stop else "query-status", data)
+                    if (not control_ready and ready_check is None and not want_stop and isinstance(status, dict)
+                            and status.get("return", {}).get("status") == "running"):
+                        print("AnyVM VM is running; guest/application readiness is not checked", flush=True)
                     control_ready = True
                     requested = want_stop
                     if requested:
@@ -657,6 +690,10 @@ def main():
 
 
 def run_guest(cfg, data, base_dir):
+    stock = cfg["image_source"] == "stock"
+    if stock:
+        base_dir = DATA / "stock-image"
+        cfg = acquire(cfg, base_dir, ROOT / "upstream.py", STOP)
     disk = prepare(cfg, data, base_dir=base_dir)
     if STOP.is_set():
         raise InterruptedError("stopped before VM launch")
@@ -673,11 +710,22 @@ def run_guest(cfg, data, base_dir):
         "ANYVM_READINESS_PORT": str(cfg["readiness_port"]),
         "ANYVM_ENABLE_IPV6": "1" if cfg["enable_ipv6"] else "0",
     }
-    return supervise(
-        qemu_command(cfg, disk, env, data), env, cfg["stop_timeout"], data,
-        ready_check=lambda: guest_readiness(cfg),
-        ready_timeout=cfg["readiness_timeout"],
-    )
+    vnc_socket = DATA / "vnc.sock"
+    if cfg["vnc"]:
+        remove_vnc_socket(vnc_socket)
+    if stock:
+        (DATA / "active-state.json").write_text(json.dumps({"directory": str(data)}) + "\n")
+    try:
+        return supervise(
+            qemu_command(cfg, disk, env, data), env, cfg["stop_timeout"], data,
+            ready_check=None if stock else lambda: guest_readiness(cfg),
+            ready_timeout=cfg["readiness_timeout"],
+        )
+    finally:
+        if stock:
+            (DATA / "active-state.json").unlink(missing_ok=True)
+        if cfg["vnc"]:
+            remove_vnc_socket(vnc_socket)
 
 
 if __name__ == "__main__":

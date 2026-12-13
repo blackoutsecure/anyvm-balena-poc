@@ -9,9 +9,9 @@ import time
 import uuid
 
 
-def run(*command, capture=False, check=True, timeout=None):
+def run(*command, capture=False, check=True, timeout=None, input=None):
     return subprocess.run(command, check=check, text=True, timeout=timeout,
-                          capture_output=capture)
+                          capture_output=capture, input=input)
 
 
 def inspect(container):
@@ -48,6 +48,8 @@ def main():
                         help="boot this trusted older sample before restoring its stopped state with the candidate")
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--timeout", type=int, default=1800)
+    parser.add_argument("--graphics", action="store_true",
+                        help="check private VNC pixels from a guest prepared with --graphics")
     args = parser.parse_args()
     if not re.fullmatch(r"[a-z0-9]{8,32}", args.run_id):
         parser.error("run ID must contain 8–32 lowercase letters or digits")
@@ -71,6 +73,8 @@ def main():
     backup_created = False
     restore_created = False
     print(f"ACCEPTANCE_PROJECT={project}", flush=True)
+    graphics_override = 'services:\n  anyvm-sample:\n    environment:\n      ANYVM_VNC: "1"\n'
+    probe = Path(__file__).with_name("vnc_probe.py").read_text() if args.graphics else None
 
     def compose_run(*command, capture=False, check=True, timeout=None, restored=False):
         directory = context if restored else baseline
@@ -78,7 +82,11 @@ def main():
         prefix = ["docker", "compose", "-p", name, "-f", str(directory / "docker-compose.local.yml")]
         if restored:
             prefix += ["-f", str(restore_file)]
-        return run(*prefix, *command, capture=capture, check=check, timeout=timeout)
+        enabled = args.graphics and (restored or not upgrade)
+        if enabled:
+            prefix += ["-f", "-"]
+        return run(*prefix, *command, capture=capture, check=check, timeout=timeout,
+                   input=graphics_override if enabled else None)
 
     def container_id(restored=False):
         result = compose_run("ps", "-aq", "anyvm-sample", capture=True, restored=restored)
@@ -99,6 +107,9 @@ def main():
                     raise RuntimeError(f"guest did not report the expected clean stop: {found}")
                 run("docker", "exec", container, "/usr/bin/python3",
                     "/opt/balena-anyvm/health.py", capture=True)
+                if probe is not None and (restored or not upgrade):
+                    run("docker", "exec", "-i", container, "/usr/bin/python3", "-",
+                        input=probe, timeout=60)
                 print("PASS: " + json.dumps(found, sort_keys=True), flush=True)
                 return container
             if not info["State"]["Running"]:

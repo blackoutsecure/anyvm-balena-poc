@@ -2,6 +2,16 @@ name: Runner image checks
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - pocs/balena-actions-runner/**
+      - .github/workflows/runner-checks.yml
+  pull_request:
+    paths:
+      - pocs/balena-actions-runner/**
+      - .github/workflows/runner-checks.yml
+  schedule:
+    - cron: "53 6 * * 1"
 
 permissions:
   contents: read

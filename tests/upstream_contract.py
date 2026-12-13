@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Verify the pinned public CLI and paused emulators offline, without guest boots."""
+import argparse
+import atexit
 import builtins
 import contextlib
 import importlib.util
@@ -15,6 +17,7 @@ import tempfile
 import threading
 import time
 from unittest.mock import patch
+from vnc_probe import check_frame
 
 
 ROOT = Path("/opt/balena-anyvm")
@@ -24,6 +27,20 @@ spec.loader.exec_module(adapter)
 original_open, original_listdir = builtins.open, os.listdir
 original_exists, original_access = os.path.exists, os.access
 host_arch = adapter.canonical_arch(platform.machine())
+from coverage_matrix import scenarios, summary
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--report", type=Path)
+options = parser.parse_args()
+report = {"host_arch": host_arch, "complete": False, "cases": []}
+
+
+def save_report():
+    if options.report:
+        options.report.write_text(json.dumps(report, indent=2) + "\n")
+
+
+atexit.register(save_report)
 
 
 def dry_run(cfg, disk, data, environment, *, amd_hyperv=False):
@@ -60,7 +77,7 @@ def dry_run(cfg, disk, data, environment, *, amd_hyperv=False):
     return command[0:1] + adapter.prepare_firmware(args, cfg, data)
 
 
-def paused_smoke(command, data):
+def paused_smoke(command, data, vnc_path=None):
     process = subprocess.Popen(command + ["-S"], stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
@@ -80,6 +97,8 @@ def paused_smoke(command, data):
         else:
             raise AssertionError(f"{command[0]} did not start: {error}")
         assert status["return"]["status"] == "prelaunch", status
+        if vnc_path is not None:
+            check_frame(vnc_path)
         adapter.qmp("quit", data)
         assert process.wait(timeout=5) == 0
     finally:
@@ -94,33 +113,32 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
     data = Path(directory)
     disk = data / "disk.qcow2"
     subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", str(disk), "1M"], check=True)
-    scenarios = [(guest, host_arch, "kvm", {}, "1.0") for guest in adapter.GUESTS
-                 if host_arch in adapter.GUEST_ARCHITECTURES[guest]]
+    cases = scenarios(host_arch)
     if host_arch == "x86_64":
-        scenarios.extend(
-            (guest, arch, "tcg", {}, adapter.EMULATED_RELEASES.get((guest, arch), "1.0"))
-            for guest in adapter.GUESTS for arch in adapter.EMULATED_GUEST_ARCHITECTURES[guest]
-        )
-        scenarios.extend(
+        cases.extend(
             ("freebsd", arch, "tcg", {variable: value}, "15.1")
             for _, variable, _, catalog in adapter.CLI_VALUES
             for arch, values in catalog.items() for value in values
         )
-        scenarios.extend(("freebsd", host_arch, "kvm", {}, release) for release in ("10.4", "15.1"))
-        scenarios.extend(("dragonflybsd", host_arch, "kvm", {}, release) for release in ("6.4.0", "6.4.1"))
+        cases.extend(("freebsd", host_arch, "kvm", {}, release) for release in ("10.4", "15.1"))
+        cases.extend(("dragonflybsd", host_arch, "kvm", {}, release) for release in ("6.4.0", "6.4.1"))
     else:
-        scenarios.extend((guest, host_arch, "kvm", {}, release)
+        cases.extend((guest, host_arch, "kvm", {}, release)
                          for guest, releases in (("openbsd", ("7.3", "7.4")), ("netbsd", ("9.4", "10.1")))
                          for release in releases)
-        scenarios.append(("freebsd", host_arch, "tcg", {}, "15.1"))
-    scenarios.extend(("freebsd", host_arch, "kvm", {variable: value}, "15.1")
+        cases.append(("freebsd", host_arch, "tcg", {}, "15.1"))
+    cases.extend(("freebsd", host_arch, "kvm", {variable: value}, "15.1")
                      for key, variable, _, catalog in adapter.CLI_VALUES if key != "cpu_type"
                      for value in catalog[host_arch])
-    scenarios.append(("freebsd", host_arch, "kvm",
+    cases.append(("freebsd", host_arch, "kvm",
                       {"ANYVM_ENABLE_IPV6": "1", "ANYVM_DEBUG": "1",
                        "ANYVM_FORWARD_PORTS": "tcp:18081:8080,udp:1053:53"}, "15.1"))
-    smoke_tested = set()
-    for guest, arch, acceleration, overrides, release in scenarios:
+    vnc_arches = set()
+    for guest, arch, acceleration, overrides, release in cases:
+        record = {"guest": guest, "arch": arch, "acceleration": acceleration,
+                  "release": release, "overrides": overrides,
+                  "status": "started", "paused": False}
+        report["cases"].append(record)
         env = dict(overrides, ANYVM_ACCELERATION=acceleration, ANYVM_GUEST_ARCH=arch)
         cfg = adapter.config(dict(env, ANYVM_ENABLE_EXPERIMENTAL="1", ANYVM_OS=guest,
                                   ANYVM_RELEASE=release, ANYVM_MEMORY_MB="256", ANYVM_CPUS="1",
@@ -147,11 +165,21 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
             assert f"{cfg['network_card']},netdev=net0" in command
         assert not any("virtio-gpu" in value or "virtio-vga" in value for value in command)
         print(f"PASS: {guest}/{arch}/{release} {acceleration} {overrides} public CLI (no guest boot)")
-        key = (arch, machine, tuple(sorted(overrides.items())))
-        if acceleration == "tcg" and key not in smoke_tested:
+        if acceleration == "tcg":
             paused_smoke(command, data)
-            smoke_tested.add(key)
+            record["paused"] = True
             print(f"PASS: {arch} private-QMP paused emulator (no guest boot)")
+            if arch not in vnc_arches:
+                vnc_path = data / "vnc.sock"
+                previous_umask = os.umask(0o077)
+                try:
+                    paused_smoke(adapter.add_vnc(command, True, vnc_path), data, vnc_path)
+                finally:
+                    os.umask(previous_umask)
+                    adapter.remove_vnc_socket(vnc_path)
+                vnc_arches.add(arch)
+                print(f"PASS: {arch} private VNC and RFB handshake (no guest boot)")
+        record["status"] = "passed"
 
     seed = data / "seed.raw"
     seed.write_bytes(b"seed".ljust(512, b"\0"))
@@ -167,6 +195,19 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
     # Exercise the actual subprocess boundary and direct QEMU lifecycle together.
     command = adapter.qemu_command(cfg, disk, {"PATH": os.environ["PATH"],
                                   "HOME": str(data), "ANYVM_ACCELERATION": "tcg"}, data)
+    assert "-vnc" not in command
+    adapter.DATA = data
+    vnc_path = data / "vnc.sock"
+    vnc_command = adapter.qemu_command(dict(cfg, vnc=True), disk, {"PATH": os.environ["PATH"],
+                                       "HOME": str(data), "ANYVM_ACCELERATION": "tcg"}, data)
+    assert vnc_command[-2:] == ["-vnc", f"unix:{vnc_path}"]
+    previous_umask = os.umask(0o077)
+    try:
+        paused_smoke(vnc_command, data, vnc_path)
+    finally:
+        os.umask(previous_umask)
+        adapter.remove_vnc_socket(vnc_path)
+    print("PASS: private VNC socket and RFB handshake (no guest boot)")
     stop = threading.Event()
     timer = threading.Timer(0.5, stop.set)
     timer.start()
@@ -192,3 +233,6 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
         else:
             raise AssertionError("upstream silently fell back from required KVM")
         print("PASS: required acceleration rejects the simulated AMD/Hyper-V host")
+
+report["complete"] = True
+print(summary(report))

@@ -16,6 +16,7 @@ COPY scripts/qmp-command.py /opt/balena-anyvm/
 COPY scripts/anyvm-health.py /opt/balena-anyvm/health.py
 COPY container/anyvm.py /opt/balena-anyvm/runtime.py
 COPY container/anyvm_catalog.py /opt/balena-anyvm/
+COPY container/anyvm_images.py /opt/balena-anyvm/
 
 RUN echo '19568a5cb63f1231e37b15c565712d12980910d8e8174424c69bc5a2b00d2c92  /opt/balena-anyvm/upstream.py' | sha256sum --check --status \
     && dpkg-query --showformat='${Package}=${Version}\n' --show \

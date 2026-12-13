@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Report health only when the configured guest readiness contract passes."""
+"""Report VM health for stock images, or HTTP application readiness for custom ones."""
 import importlib.util
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 
@@ -13,12 +14,12 @@ spec.loader.exec_module(runtime)
 
 try:
     config = runtime.config(os.environ)
-    healthy, detail = runtime.guest_readiness(config)
-except (OSError, ValueError, PermissionError) as error:
+    healthy, detail = runtime.health(config)
+except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
     print(f"ERROR: {error}", file=sys.stderr)
     raise SystemExit(1)
 
 if not healthy:
     print(f"ERROR: {detail}", file=sys.stderr)
     raise SystemExit(1)
-print("AnyVM guest is ready")
+print(detail)

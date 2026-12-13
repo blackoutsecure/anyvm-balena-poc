@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Disposable Debian guest fixture; never install this in a production image."""
 import argparse
+import fcntl
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
 import signal
 import subprocess
+import termios
 import threading
 import time
 
@@ -14,6 +16,25 @@ from server import create_server
 
 
 STATE = Path("/var/lib/anyvm-acceptance/state.json")
+VT_ACTIVATE = 0x5606
+VT_WAITACTIVE = 0x5607
+
+
+def draw_test_pattern():
+    # Use a VT without a login prompt so getty cannot overwrite the test pattern.
+    with open("/dev/tty8", "w", encoding="ascii") as console:
+        fcntl.ioctl(console, VT_ACTIVATE, 8)
+        fcntl.ioctl(console, VT_WAITACTIVE, 8)
+        rows, columns = termios.tcgetwinsize(console)
+        if rows < 8 or columns < 8:
+            raise RuntimeError(f"guest has no usable video console: {columns}x{rows}")
+        left = " " * (columns // 2)
+        right = " " * (columns - len(left) - 1)
+        pattern = ["\x1b[0m\x1b[2J\x1b[?25l"]
+        for row in range(1, rows + 1):
+            first, second = (41, 42) if row <= rows // 2 else (44, 46)
+            pattern.append(f"\x1b[{row};1H\x1b[{first}m{left}\x1b[{second}m{right}")
+        console.write("".join(pattern) + "\x1b[0m")
 
 
 def power_button_watched(input_root=Path("/sys/class/input"), proc_root=Path("/proc")):
@@ -82,9 +103,12 @@ def save(state):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--architecture", choices=("amd64", "arm64"), required=True)
+    parser.add_argument("--graphics", action="store_true")
     args = parser.parse_args()
     # logind can start before it opens the ACPI power-button input.
     wait_for_power_button()
+    if args.graphics:
+        draw_test_pattern()
     previous = json.loads(STATE.read_text()) if STATE.exists() else {}
     state = {
         "boot": previous.get("boot", 0) + 1,
