@@ -1,18 +1,20 @@
 #!/usr/bin/env ruby
 require "cgi"
 require "fileutils"
+require "json"
 require "optparse"
 require "yaml"
+require_relative "marketplace-manifests"
 
 root = File.expand_path("..", __dir__)
 lab = "labs/freebsd"
 canonical = "https://github.com/blackoutsecure/anyvm-balena-poc"
-options = { runtime: "anyvm", kind: "app", ref: "main", arch: "amd64", hardware: false }
+options = { runtime: "anyvm", kind: "app", ref: "main", hardware: false }
 parser = OptionParser.new do |args|
   args.banner = "Usage: ruby scripts/package-marketplace.rb --repository URL --output .work/PATH [options]"
   args.on("--runtime NAME", %w[freebsd anyvm]) { |value| options[:runtime] = value }
   args.on("--kind NAME", %w[app block]) { |value| options[:kind] = value }
-  args.on("--arch NAME", %w[amd64 arm64]) { |value| options[:arch] = value }
+  args.on("--arch NAME", %w[amd64 arm64], "Default: arm64 for AnyVM, amd64 for the legacy lab") { |value| options[:arch] = value }
   args.on("--repository URL") { |value| options[:repository] = value }
   args.on("--ref REF") { |value| options[:ref] = value }
   args.on("--output PATH") { |value| options[:output] = value }
@@ -41,7 +43,8 @@ begin
   raise ArgumentError, "output exists; no files were overwritten" if File.exist?(output) || File.symlink?(output)
 
   anyvm = options[:runtime] == "anyvm"
-  if repository.downcase == canonical && (!anyvm || options[:kind] == "block")
+  options[:arch] ||= anyvm ? "arm64" : "amd64"
+  if repository.downcase == canonical && !anyvm
     raise ArgumentError, "the canonical repository root is the AnyVM App; use a separate source for this export"
   end
   if anyvm && options[:hardware]
@@ -50,31 +53,38 @@ begin
   if !anyvm && options[:arch] != "amd64"
     raise ArgumentError, "the default FreeBSD service supports amd64 guests only; use --runtime anyvm for arm64"
   end
-  manifest_path = anyvm ? "balena.yml" : "#{lab}/balena.yml"
+  MarketplaceManifests.sync(root, check: true) if anyvm
+  manifest_path = anyvm ? "balena-#{options[:kind]}.yml" : "#{lab}/balena.yml"
   manifest = YAML.safe_load(File.read(File.join(root, manifest_path)))
-  if anyvm && options[:arch] == "arm64"
-    manifest["name"] += " ARM64"
-    manifest.fetch("data")["defaultDeviceType"] = "generic-aarch64"
-    manifest.fetch("data")["supportedDeviceTypes"] = ["generic-aarch64"]
+  if anyvm
+    arch = options[:arch] == "arm64" ? "aarch64" : "amd64"
+    manifest["name"] += arch == "aarch64" ? " (ARM64)" : " (x64)"
+    devices = JSON.parse(File.read(File.join(root, "tests/balena-device-types.json")))
+    manifest.fetch("data")["defaultDeviceType"] = "generic-#{arch}"
+    manifest.fetch("data")["supportedDeviceTypes"] = devices.fetch(arch)
   end
   manifest["type"] = options[:kind] == "block" ? "sw.block" : "sw.application"
-  if options[:kind] == "block"
+  if !anyvm && options[:kind] == "block"
     manifest.delete("joinable")
     manifest.delete("post-provisioning")
     manifest.fetch("data").delete("applicationEnvironmentVariables")
   end
+  logo_file = anyvm ? "logo.png" : "logo.svg"
+  logo = if anyvm && repository.downcase == canonical
+           manifest.fetch("assets").fetch("logo")
+         else
+           { "type" => "blob.asset",
+             "data" => { "url" => "https://raw.githubusercontent.com/#{match[1]}/#{match[2]}/#{options[:ref]}/#{logo_file}" } }
+         end
   manifest["assets"] = {
     "repository" => { "type" => "blob.asset", "data" => { "url" => repository } },
-    "logo" => {
-      "type" => "blob.asset",
-      "data" => { "url" => "https://raw.githubusercontent.com/#{match[1]}/#{match[2]}/#{options[:ref]}/logo.svg" },
-    },
+    "logo" => logo,
   }
   files = %w[scripts/qmp-command.py scripts/lib/balena.py logo.svg .dockerignore]
   files += if anyvm
             %w[Dockerfile.anyvm.template container/install-anyvm-packages.sh
                container/anyvm.py container/anyvm_catalog.py container/anyvm_images.py
-               scripts/anyvm-health.py scripts/anyvm-profile.py]
+               scripts/anyvm-health.py scripts/anyvm-profile.py logo.png]
           else
             %w[Dockerfile container/entrypoint.sh
                scripts/state.py scripts/guest-config.py scripts/balena-update-lock.py
@@ -113,14 +123,14 @@ begin
   service = compose.fetch("services").fetch(anyvm ? "anyvm" : "freebsd")
   service.fetch("build")["context"] = "."
   if anyvm
-    arch = options[:arch] == "arm64" ? "aarch64" : "amd64"
     service.fetch("labels")["io.balena.features.requires.arch.sw"] = arch
     service.fetch("environment")["ANYVM_GUEST_ARCH"] = arch
   end
   File.write(File.join(output, "docker-compose.yml"), YAML.dump(compose))
   File.write(File.join(output, "balena.yml"), YAML.dump(manifest))
   instructions = if options[:kind] == "app"
-                   "[![Deploy with balena](https://www.balena.io/deploy.svg)](https://dashboard.balena-cloud.com/deploy?repoUrl=#{CGI.escape(repository)})"
+                   device_type = CGI.escape(manifest.fetch("data").fetch("defaultDeviceType"))
+                   "[![Deploy with balena](https://www.balena.io/deploy.svg)](https://dashboard.balena-cloud.com/deploy?repoUrl=#{CGI.escape(repository)}&defaultDeviceType=#{device_type})"
                  else
                    "Create a private balena Block, build this source, and copy its immutable image reference from balenaHub after acceptance."
                  end
@@ -133,11 +143,13 @@ begin
 
     Source and operational contract: #{canonical}
 
-    This is a local source export, not a published or supported release.
-    Publish these files at the root of #{repository} only after review.
-    Deployment and logo URLs require that approved source/ref to be publicly readable.
-    An App pulls source from its linked repository; a displayed/pinned Hub release
-    does not pin the source fetched for a new deployment.
+    This is a staged build context, not a published or supported release.
+    The selected #{options[:kind]} manifest is staged as `balena.yml` at this
+    project's root. Push this directory to a separate balena #{options[:kind] == "block" ? "Block" : "App fleet"};
+    the App and Block can share the same source repository without replacing
+    its root App manifest. Deployment and logo URLs require the approved
+    source/ref to be publicly readable. A Deploy button fetches repository
+    source, not this staged directory or a pinned Hub release.
     #{anyvm ? <<~ANYVM : "This historical FreeBSD lab requires native x86-64 KVM and is separate from the maintained AnyVM App."}
     ## Quick start
 
@@ -200,8 +212,7 @@ begin
       A new OS/image/profile needs a separate volume; release rollback does
       not undo guest writes. No automatic backup or guest update is provided.
 
-    AMD64 and ARM64 Debian fixtures have lifecycle test evidence in the
-    [canonical guide](#{canonical}#what-has-actually-passed).
+    See the [test guide](#{canonical}#development-and-tests) for what CI covers.
     ARM64 and other catalog guests remain experimental; qualify your exact
     device/image combination before relying on it.
     ANYVM

@@ -22,7 +22,8 @@ class DocumentationContract(unittest.TestCase):
         names = re.findall(r"^\| `(ANYVM_[A-Z0-9_]+)` \|", readme, re.MULTILINE)
         self.assertEqual(len(names), len(set(names)), "duplicate variable rows")
         self.assertEqual(set(names), set(VARIABLES))
-        guest_table = readme.split("## Supported guests\n", 1)[1].split("### What has actually passed", 1)[0]
+        guest_section = readme.split("## Supported guests\n", 1)[1]
+        guest_table = re.split(r"^#{2,3} ", guest_section, maxsplit=1, flags=re.MULTILINE)[0]
         rows = [row.split("|")[1:-1] for row in guest_table.splitlines()
                 if row.startswith("| `")]
         self.assertEqual(len(rows), len(CATALOG))

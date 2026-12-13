@@ -1,0 +1,160 @@
+name: Stage and publish balena listings
+
+on:
+  push:
+    paths:
+      - balena*.yml
+      - docker-compose.yml
+      - Dockerfile.anyvm.template
+      - .dockerignore
+      - "logo.*"
+      - container/**
+      - scripts/**
+      - tests/**
+      - .github/workflows/balena-listings.yml
+  pull_request:
+    paths:
+      - balena*.yml
+      - docker-compose.yml
+      - Dockerfile.anyvm.template
+      - .dockerignore
+      - "logo.*"
+      - container/**
+      - scripts/**
+      - tests/**
+      - .github/workflows/balena-listings.yml
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Upload draft releases to the supplied existing balena targets
+        type: boolean
+        default: false
+      architecture:
+        description: Host architecture of both publishing targets
+        type: choice
+        options: [arm64, amd64]
+        default: arm64
+      app_slug:
+        description: Existing App fleet slug (owner/name); leave empty to skip
+        type: string
+      block_slug:
+        description: Existing Block slug (owner/name); leave empty to skip
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        architecture: [arm64, amd64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make test-core
+      - name: Stage App and Block with independent root manifests
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          for KIND in app block; do
+            ruby scripts/package-marketplace.rb --kind "$KIND" --arch "$ARCHITECTURE" \
+              --repository "https://github.com/$GITHUB_REPOSITORY" --ref "$GITHUB_SHA" \
+              --output ".work/listings/$KIND"
+            docker compose -f ".work/listings/$KIND/docker-compose.yml" config -q
+          done
+      - name: Save ready-to-build projects
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: balena-listings-${{ matrix.architecture }}
+          path: .work/listings/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: stage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: balena-marketplace
+    concurrency:
+      group: balena-listings-${{ inputs.architecture }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate explicit publishing targets and credentials
+        env:
+          APP_SLUG: ${{ inputs.app_slug }}
+          BLOCK_SLUG: ${{ inputs.block_slug }}
+          BALENA_API_TOKEN: ${{ secrets.BALENA_API_TOKEN }}
+        run: |
+          if [[ -z "$BALENA_API_TOKEN" ]]; then
+            echo "::error::Set the BALENA_API_TOKEN secret before publishing."
+            exit 1
+          fi
+          if [[ -z "$APP_SLUG" && -z "$BLOCK_SLUG" ]]; then
+            echo "::error::Supply an App fleet slug, a Block slug, or both."
+            exit 1
+          fi
+          if [[ -n "$APP_SLUG" && "$APP_SLUG" == "$BLOCK_SLUG" ]]; then
+            echo "::error::App and Block must be separate balena targets."
+            exit 1
+          fi
+          for SLUG in "$APP_SLUG" "$BLOCK_SLUG"; do
+            if [[ -n "$SLUG" && ! "$SLUG" =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+$ ]]; then
+              echo "::error::Targets must be owner/name slugs, not local device addresses."
+              exit 1
+            fi
+          done
+      - name: Install verified balena CLI
+        run: |
+          curl -fsSL --retry 2 \
+            https://balena-cli.s3.us-east-1.amazonaws.com/versions/25.2.46/ef9c57c/balena-v25.2.46-ef9c57c-linux-x64.tar.gz \
+            -o "$RUNNER_TEMP/balena-cli.tar.gz"
+          echo "3cf846b631b4e931fbf7395f9db3fdde12178dea8d70d7b4218459649893fe1a  $RUNNER_TEMP/balena-cli.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/balena-cli.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/balena/bin" >> "$GITHUB_PATH"
+      - name: Authenticate to balenaCloud
+        env:
+          BALENA_API_TOKEN: ${{ secrets.BALENA_API_TOKEN }}
+        run: balena login --token "$BALENA_API_TOKEN"
+      - name: Check each target's device architecture before uploading
+        env:
+          ARCHITECTURE: ${{ inputs.architecture }}
+          APP_SLUG: ${{ inputs.app_slug }}
+          BLOCK_SLUG: ${{ inputs.block_slug }}
+        run: |
+          BALENA_ARCH="$ARCHITECTURE"
+          if [[ "$BALENA_ARCH" == arm64 ]]; then BALENA_ARCH=aarch64; fi
+          for SLUG in "$APP_SLUG" "$BLOCK_SLUG"; do
+            if [[ -z "$SLUG" ]]; then continue; fi
+            DEVICE_TYPE=$(balena fleet "$SLUG" --json | jq -er '.device_type')
+            if ! jq -e --arg arch "$BALENA_ARCH" --arg device "$DEVICE_TYPE" \
+                '.[$arch] | index($device) != null' tests/balena-device-types.json >/dev/null; then
+              echo "::error::$SLUG uses $DEVICE_TYPE, not a supported $ARCHITECTURE device type."
+              exit 1
+            fi
+          done
+      - name: Upload draft App and Block releases from staged projects
+        env:
+          ARCHITECTURE: ${{ inputs.architecture }}
+          APP_SLUG: ${{ inputs.app_slug }}
+          BLOCK_SLUG: ${{ inputs.block_slug }}
+        run: |
+          for KIND in app block; do
+            SLUG="$APP_SLUG"
+            if [[ "$KIND" == block ]]; then SLUG="$BLOCK_SLUG"; fi
+            if [[ -z "$SLUG" ]]; then continue; fi
+            ruby scripts/package-marketplace.rb --kind "$KIND" --arch "$ARCHITECTURE" \
+              --repository "https://github.com/$GITHUB_REPOSITORY" --ref "$GITHUB_SHA" \
+              --output ".work/publish/$KIND"
+            balena push "$SLUG" --source ".work/publish/$KIND" --noparent-check --draft \
+              --release-tag github-sha "$GITHUB_SHA"
+            echo "Uploaded a draft $KIND release to $SLUG ($ARCHITECTURE)." >> "$GITHUB_STEP_SUMMARY"
+          done

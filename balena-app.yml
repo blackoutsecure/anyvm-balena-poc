@@ -1,0 +1,96 @@
+# Generated from balena.yml by scripts/marketplace-manifests.rb; do not edit.
+---
+name: AnyVM on balena - Community Preview
+type: sw.application
+version: 0.1.9
+description: Pick an OS with ANYVM_OS and run it as a VM on a balena device. The App
+  downloads and verifies the guest image and keeps its disk across restarts. ARM64
+  (default) and x64 require usable KVM and enough memory and storage. Independent
+  community preview by BlackOut Secure.
+post-provisioning: |-
+  ## Run your first VM
+
+  Use a [supported device](https://github.com/blackoutsecure/anyvm-balena-poc#host-architectures-and-selectable-devices)
+  with working `/dev/kvm`. In balenaCloud, set these service variables for `anyvm`:
+
+  ```env
+  ANYVM_OS=debian
+  ANYVM_ENABLE_EXPERIMENTAL=1
+  ```
+
+  Set `ANYVM_ENABLE_EXPERIMENTAL` last. No image URL or preparation is needed.
+  Watch the service logs for boot output. First start downloads the image;
+  later starts reuse the saved disk.
+
+  To run a different [supported OS](https://github.com/blackoutsecure/anyvm-balena-poc#supported-guests),
+  pick one that matches your device architecture and use a fresh VM volume.
+  Keep stock guests isolated: images retain upstream credentials.
+
+  [Quick start and deploy options](https://github.com/blackoutsecure/anyvm-balena-poc#quick-start) ·
+  [VNC console](https://github.com/blackoutsecure/anyvm-balena-poc#display-and-gpu) ·
+  [Custom images](https://github.com/blackoutsecure/anyvm-balena-poc#bring-your-own-image)
+joinable: false
+data:
+  defaultDeviceType: generic-aarch64
+  supportedDeviceTypes:
+  - generic-amd64
+  - genericx86-64-ext
+  - intel-nuc
+  - up-board
+  - generic-aarch64
+  - beaglebone-ai64
+  - edgeai-orn-nx
+  - eg5120-imx8mp
+  - forecr-dsb-ornx-orin-nano-8gb
+  - imx8m-var-dart
+  - imx8mm-var-dart
+  - imx8mm-var-som
+  - iot-gate-imx8
+  - iot-gate-imx8plus
+  - iot-gate-imx8plus-d1d8
+  - iot-link
+  - iotdin-imx8p
+  - iotdin-imx8p-d1d8
+  - iotg-rpi5
+  - isg-503
+  - jetson-agx-orin-devkit
+  - jetson-agx-orin-devkit-64gb
+  - jetson-agx-thor-devkit
+  - jetson-nano
+  - jetson-nano-2gb-devkit
+  - jetson-nano-emmc
+  - jetson-orin-nano-devkit-nvme
+  - jetson-orin-nano-seeed-j3010
+  - jetson-orin-nx-seeed-j4012
+  - jetson-orin-nx-xavier-nx-devkit
+  - jetson-tx2
+  - jetson-tx2-nx-devkit
+  - jetson-xavier
+  - jetson-xavier-nx-devkit
+  - jetson-xavier-nx-devkit-emmc
+  - jn30b-nano
+  - kontron-mx8mm
+  - nitrogen8mm
+  - owa5x
+  - raspberrypi0-2w-64
+  - raspberrypi3-64
+  - raspberrypi4-64
+  - raspberrypi4-unipi-neuron
+  - raspberrypi5
+  - raspberrypicm4-ioboard
+  - revpi-connect-4
+  - revpi-connect-s
+  - rockpi-4b-rk3399
+  - ucm-imx93
+  applicationEnvironmentVariables:
+  - ANYVM_ENABLE_EXPERIMENTAL: '0'
+  - ANYVM_OS: freebsd
+assets:
+  repository:
+    type: blob.asset
+    data:
+      url: https://github.com/blackoutsecure/anyvm-balena-poc
+  logo:
+    type: blob.asset
+    data:
+      url: https://raw.githubusercontent.com/blackoutsecure/anyvm-balena-poc/ae9cebecca29874d6b3176de628d560c77a535ab/logo.png

@@ -426,6 +426,59 @@ class Lifecycle(unittest.TestCase):
 
 
 class Packaging(unittest.TestCase):
+    def test_same_repository_app_and_block_use_separate_root_manifests(self):
+        work = ROOT / ".work"
+        work.mkdir(exist_ok=True)
+        original = (ROOT / "balena.yml").read_bytes()
+        with tempfile.TemporaryDirectory(dir=work, prefix="package-listings-") as directory:
+            for kind in ("app", "block"):
+                with self.subTest(kind=kind):
+                    target = Path(directory) / kind
+                    subprocess.run([
+                        "ruby", str(ROOT / "scripts/package-marketplace.rb"),
+                        "--kind", kind, "--repository",
+                        "https://github.com/blackoutsecure/anyvm-balena-poc",
+                        "--output", str(target),
+                    ], check=True, capture_output=True)
+                    manifest = json.loads(subprocess.check_output([
+                        "ruby", "-ryaml", "-rjson", "-e",
+                        "puts JSON.generate(YAML.safe_load(File.read(ARGV.fetch(0))))",
+                        str(target / "balena.yml"),
+                    ]))
+                    self.assertEqual(manifest["type"], "sw.block" if kind == "block" else "sw.application")
+                    self.assertEqual(manifest["data"]["defaultDeviceType"], "generic-aarch64")
+                    self.assertEqual(manifest["assets"]["repository"]["data"]["url"],
+                                     "https://github.com/blackoutsecure/anyvm-balena-poc")
+                    self.assertRegex(manifest["assets"]["logo"]["data"]["url"],
+                                     r"/[0-9a-f]{40}/logo\.png$")
+                    self.assertEqual((target / "logo.png").read_bytes(), (ROOT / "logo.png").read_bytes())
+                    if kind == "block":
+                        self.assertNotIn("post-provisioning", manifest)
+                        self.assertNotIn("joinable", manifest)
+                        self.assertNotIn("applicationEnvironmentVariables", manifest["data"])
+                        self.assertIn("AnyVM Runtime Block", manifest["name"])
+                    else:
+                        self.assertIn("post-provisioning", manifest)
+                        self.assertIn("applicationEnvironmentVariables", manifest["data"])
+        self.assertEqual((ROOT / "balena.yml").read_bytes(), original)
+
+    def test_manifest_check_rejects_stale_generated_listing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            shutil.copyfile(ROOT / "balena.yml", target / "balena.yml")
+            command = [
+                "ruby", "-r", str(ROOT / "scripts/marketplace-manifests.rb"), "-e",
+                "MarketplaceManifests.sync(ARGV.fetch(0), check: ARGV.fetch(1) == 'check')",
+                str(target),
+            ]
+            subprocess.run(command + ["write"], check=True, capture_output=True)
+            subprocess.run(command + ["check"], check=True, capture_output=True)
+            block = target / "balena-block.yml"
+            block.write_text(block.read_text().replace("sw.block", "sw.application"))
+            result = subprocess.run(command + ["check"], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("balena-block.yml is stale", result.stderr)
+
     def test_export_is_self_contained_and_never_overwrites(self):
         work = ROOT / ".work"
         work.mkdir(exist_ok=True)
@@ -457,7 +510,13 @@ class Packaging(unittest.TestCase):
                             subprocess.run(helper + [option], check=True, capture_output=True)
                     manifest = (destination / "balena.yml").read_text()
                     self.assertIn("sw.block" if kind == "block" else "sw.application", manifest)
-                    self.assertIn("raw.githubusercontent.com/blackoutsecure/anyvm-lab/main/logo.svg", manifest)
+                    logo = "logo.png" if guest == "anyvm" else "logo.svg"
+                    self.assertIn(f"raw.githubusercontent.com/blackoutsecure/anyvm-lab/main/{logo}", manifest)
+                    device_type = "generic-aarch64" if guest == "anyvm" else "generic-amd64"
+                    self.assertIn(f"defaultDeviceType: {device_type}\n", manifest)
+                    if kind == "app":
+                        self.assertIn(f"&defaultDeviceType={device_type})",
+                                      (destination / "README.md").read_text())
                     before = manifest
                     result = subprocess.run(command, capture_output=True, text=True)
                     self.assertNotEqual(result.returncode, 0)
@@ -501,23 +560,29 @@ class Packaging(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse((target / "must-not-exist").exists())
 
-    def test_arm_export_uses_pinned_arm_image_and_metadata(self):
+    def test_exports_advertise_only_their_pinned_host_architecture(self):
         work = ROOT / ".work"
         work.mkdir(exist_ok=True)
+        inventory = json.loads((ROOT / "tests/balena-device-types.json").read_text())
         with tempfile.TemporaryDirectory(dir=work, prefix="package-arm-") as directory:
-            target = Path(directory) / "app"
-            subprocess.run(
-                ["ruby", str(ROOT / "scripts/package-marketplace.rb"),
-                 "--arch", "arm64", "--repository", "https://github.com/example/arm-vm",
-                 "--output", str(target)],
-                capture_output=True, check=True,
-            )
-            compose = (target / "docker-compose.yml").read_text()
-            self.assertIn("65d15c0ac2dd6639a130a05ffaf36b9d60697ef8d07125d79aecaaa9871bc97b",
-                          (target / "Dockerfile.anyvm.template").read_text())
-            self.assertTrue((target / "container/install-anyvm-packages.sh").is_file())
-            self.assertIn("ANYVM_GUEST_ARCH: aarch64", compose)
-            self.assertIn("generic-aarch64", (target / "balena.yml").read_text())
+            for option, arch in (("amd64", "amd64"), ("arm64", "aarch64")):
+                with self.subTest(arch=arch):
+                    target = Path(directory) / arch
+                    subprocess.run(
+                        ["ruby", str(ROOT / "scripts/package-marketplace.rb"),
+                         "--arch", option, "--repository", "https://github.com/example/anyvm-app",
+                         "--output", str(target)],
+                        capture_output=True, check=True,
+                    )
+                    manifest = json.loads(subprocess.check_output(
+                        ["ruby", "-ryaml", "-rjson", "-e",
+                         "puts JSON.generate(YAML.safe_load(File.read(ARGV.fetch(0))))",
+                         str(target / "balena.yml")]))
+                    self.assertEqual(manifest["data"]["defaultDeviceType"], f"generic-{arch}")
+                    self.assertCountEqual(manifest["data"]["supportedDeviceTypes"], inventory[arch])
+                    self.assertIn(f"ANYVM_GUEST_ARCH: {arch}",
+                                  (target / "docker-compose.yml").read_text())
+                    self.assertTrue((target / "container/install-anyvm-packages.sh").is_file())
 
     @unittest.skipUnless(shutil.which("qemu-img"), "qemu-img not installed")
     def test_profile_helper_reports_image_identity_and_rejects_backing(self):

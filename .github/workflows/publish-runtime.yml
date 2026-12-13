@@ -1,0 +1,130 @@
+name: Publish balena runtime image
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        name: Require a tag matching the App and runtime version
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="$(ruby -ryaml -e '
+            manifest = YAML.safe_load(File.read("balena.yml"))
+            dockerfile = File.read("Dockerfile.anyvm.template")
+            version = manifest.fetch("version")
+            abort "tag must be v#{version}" unless ENV.fetch("RELEASE_TAG") == "v#{version}"
+            abort "runtime image version label does not match" unless
+              dockerfile.include?(%Q{org.opencontainers.image.version="#{version}"})
+            puts version
+          ')"
+          echo "value=$VERSION" >> "$GITHUB_OUTPUT"
+
+  build-and-publish:
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - balena_arch: amd64
+            image_arch: amd64
+            runner: ubuntu-24.04
+          - balena_arch: aarch64
+            image_arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate source and Compose configuration
+        run: make check
+      - name: Build native runtime image
+        env:
+          BALENA_ARCH: ${{ matrix.balena_arch }}
+          IMAGE_ARCH: ${{ matrix.image_arch }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          sed "s/%%BALENA_ARCH%%/$BALENA_ARCH/g" Dockerfile.anyvm.template > "$RUNNER_TEMP/anyvm.Dockerfile"
+          docker buildx create --use
+          docker buildx build --platform "linux/$IMAGE_ARCH" --load \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -f "$RUNNER_TEMP/anyvm.Dockerfile" \
+            -t "ghcr.io/blackoutsecure/anyvm-balena-poc:$VERSION-$IMAGE_ARCH" .
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' \
+            "ghcr.io/blackoutsecure/anyvm-balena-poc:$VERSION-$IMAGE_ARCH")" = "linux/$IMAGE_ARCH"
+      - name: Check QEMU package security floor
+        env:
+          IMAGE_ARCH: ${{ matrix.image_arch }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          docker run --rm --network none --read-only --entrypoint /bin/sh \
+            "ghcr.io/blackoutsecure/anyvm-balena-poc:$VERSION-$IMAGE_ARCH" \
+            /opt/balena-anyvm/install-anyvm-packages.sh --check
+      - name: Check guest and acceleration contracts
+        env:
+          IMAGE_ARCH: ${{ matrix.image_arch }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/contract-reports"
+          chmod g+w "$RUNNER_TEMP/contract-reports"
+          docker run --rm --network none --read-only --volume /data \
+            --group-add "$(id -g)" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/tests,dst=/tests,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/contract-reports,dst=/reports" \
+            --cap-drop ALL --security-opt no-new-privileges:true --entrypoint python3 \
+            "ghcr.io/blackoutsecure/anyvm-balena-poc:$VERSION-$IMAGE_ARCH" \
+            /tests/upstream_contract.py --report /reports/coverage.json
+          if [[ "$IMAGE_ARCH" == amd64 ]]; then
+            docker run --rm -i --network none --entrypoint python3 \
+              "ghcr.io/blackoutsecure/anyvm-balena-poc:$VERSION-$IMAGE_ARCH" \
+              - /opt/balena-anyvm/upstream.py < tests/upstream_headless.py
+          fi
+      - name: Authenticate to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Publish architecture image
+        env:
+          IMAGE_ARCH: ${{ matrix.image_arch }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: docker push "ghcr.io/blackoutsecure/anyvm-balena-poc:$VERSION-$IMAGE_ARCH"
+
+  publish-multi-architecture-tag:
+    needs: [validate, build-and-publish]
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    steps:
+      - name: Authenticate to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Publish and verify the multi-architecture tag
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          IMAGE=ghcr.io/blackoutsecure/anyvm-balena-poc
+          docker buildx create --use
+          docker buildx imagetools create \
+            --tag "$IMAGE:$VERSION" \
+            "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
+          docker buildx imagetools inspect "$IMAGE:$VERSION" | tee "$RUNNER_TEMP/image-manifest.txt"
+          grep -q 'Platform: linux/amd64' "$RUNNER_TEMP/image-manifest.txt"
+          grep -q 'Platform: linux/arm64' "$RUNNER_TEMP/image-manifest.txt"

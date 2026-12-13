@@ -15,18 +15,26 @@ Independent community preview; not an official or production-supported product.
 Thanks to [Neil Pang](https://github.com/neilpang) for AnyVM and its headless
 interface.
 
-[![Deploy with balena](https://assets.balena.io/2027/deploy.svg)](https://dashboard.balena-cloud.com/deploy?repoUrl=https%3A%2F%2Fgithub.com%2Fblackoutsecure%2Fanyvm-balena-poc)
-&nbsp; [Deploy for ARM64](https://dashboard.balena-cloud.com/deploy?repoUrl=https%3A%2F%2Fgithub.com%2Fblackoutsecure%2Fanyvm-balena-poc&defaultDeviceType=generic-aarch64)
+[![View on balenaHub](assets/balena-marketplace-badge.svg)](https://hub.balena.io/apps/2435655/anyvm-balena-poc)
+&nbsp; [![Deploy with balena](https://assets.balena.io/2027/deploy.svg)](https://dashboard.balena-cloud.com/deploy?repoUrl=https%3A%2F%2Fgithub.com%2Fblackoutsecure%2Fanyvm-balena-poc&defaultDeviceType=generic-aarch64)
+&nbsp; [Deploy for x64](https://dashboard.balena-cloud.com/deploy?repoUrl=https%3A%2F%2Fgithub.com%2Fblackoutsecure%2Fanyvm-balena-poc&defaultDeviceType=generic-amd64)
 
 **Start here:** [Quick start](#quick-start) · [Custom images](#bring-your-own-image)
-· [Supported guests](#supported-guests) · [Configuration](#configuration)
+· [Supported guests](#supported-guests) · [Hardware](#host-architectures-and-selectable-devices)
+· [Configuration](#configuration)
 · [Display and GPU](#display-and-gpu) · [Storage](#storage-and-upgrades)
 · [Tests](#development-and-tests)
 
+The marketplace App currently builds the adapter from this repository for the
+selected fleet architecture. balenaCloud handles that build and device rollout;
+deploying the App does not start a GitHub Actions runner. Release tags can also
+publish reusable AMD64/ARM64 runtime images for downstream Apps and Blocks.
+
 ## Quick start
 
-1. Click **Deploy with balena** above and add a supported device with
-   working `/dev/kvm`. Use the **ARM64** link for an ARM64 fleet.
+1. Click **Deploy with balena** above. It defaults to Generic ARM64 (`aarch64`);
+   use **Deploy for x64** for an `amd64` fleet. Pick your
+   [device type](#host-architectures-and-selectable-devices) and check `/dev/kvm`.
 2. In balenaCloud, set these **`anyvm` service variables**:
 
 ```env
@@ -197,7 +205,6 @@ errors; `restart: "no"` avoids an automatic reboot loop.
    software emulation on an `amd64` host.
 
 **✅ marks a supported configuration; ❌ means it is not mapped.**
-See [tested combinations](#what-has-actually-passed) for boot results.
 Stock-image availability depends on the pinned builder's published assets.
 Only custom images need your own [readiness service](#guest-readiness-and-shutdown).
 The guest name links to AnyVM's documentation and is the exact `guest_os`
@@ -267,47 +274,90 @@ and 32-bit `powerpc`, are not mapped here; NetBSD `i386` is not mapped either.
 Use `python3 scripts/anyvm-profile.py --list --json` for the adapter catalog,
 or add `--acceleration tcg` for its emulated guest mappings.
 
-### What has actually passed
-
-| Workload / environment | Evidence and limits |
-| --- | --- |
-| Debian 13, amd64 and arm64, native-architecture hosted runners with TCG | [Boot, readiness, clean stop, restart, independent restore and both storage modes passed](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/48994756409) on the consolidated QEMU 10.0.13 source |
-| Debian 13 state from the pinned v0.1.8 baseline, both architectures | [Offline upgrade drill passed](https://github.com/blackoutsecure/anyvm-balena-poc/actions/runs/48993008679): copies booted on the updated runtime; original volumes stayed unchanged |
-| FreeBSD 15.1, amd64, local Docker with TCG | Prepared qcow2 downloaded over HTTPS; readiness, clean shutdown and persistent restart passed |
-| Guest coverage matrix | Configuration checks and paused TCG emulator checks; not guest boots |
-
-Physical-device KVM testing is separate from these checks.
-
 ### Host architectures and selectable devices
 
-The following are the device types listed in this App's `balena.yml`, using
-names, machine names and architectures from
-[balena's supported-device table](https://docs.balena.io/reference/hardware/devices).
-Choose the device type when creating the fleet or adding a device; it is not
-selected by an `ANYVM_` service variable.
+This table covers all **53 active public device types** in
+[balena's supported-device table](https://docs.balena.io/reference/hardware/devices),
+cross-checked against `balena device-type list --json` on December 13, 2026.
+The larger `--all` catalog also includes device types balena no longer supports;
+those are not advertised here.
 
-| balena device name | Machine name | balena architecture | KVM guest setting |
+**✅** means `balena.yml` lists the device type and the adapter builds for its
+architecture, not that the board has been tested or has working KVM. Choose an
+`ANYVM_OS` from the matching architecture column in [Supported guests](#supported-guests).
+**❌** means no `ANYVM_OS` works on that host architecture: this app has no
+32-bit host build.
+
+| balena device name | Machine name | balena architecture | `ANYVM_OS` |
 | --- | --- | --- | --- |
-| Generic x86_64 (GPT) | `generic-amd64` | `amd64` | `ANYVM_GUEST_ARCH=amd64` |
-| Generic x86_64 (legacy MBR) | `genericx86-64-ext` | `amd64` | `ANYVM_GUEST_ARCH=amd64` |
-| Intel NUC | `intel-nuc` | `amd64` | `ANYVM_GUEST_ARCH=amd64` |
-| Generic AARCH64 | `generic-aarch64` | `aarch64` | `ANYVM_GUEST_ARCH=aarch64` |
-| Raspberry Pi 4 (using 64bit OS) | `raspberrypi4-64` | `aarch64` | `ANYVM_GUEST_ARCH=aarch64` |
-| Nvidia Jetson TX2 | `jetson-tx2` | `aarch64` | `ANYVM_GUEST_ARCH=aarch64` |
+| Generic x86_64 (GPT) | `generic-amd64` | `amd64` | ✅ |
+| Generic x86_64 (legacy MBR) | `genericx86-64-ext` | `amd64` | ✅ |
+| Intel NUC | `intel-nuc` | `amd64` | ✅ |
+| UP Board | `up-board` | `amd64` | ✅ |
+| Generic AARCH64 | `generic-aarch64` | `aarch64` | ✅ |
+| BeagleBone AI64 | `beaglebone-ai64` | `aarch64` | ✅ |
+| CompuLab EdgeAI-ORN NX 16GB | `edgeai-orn-nx` | `aarch64` | ✅ |
+| Robustel EG5120 i.MX8MP | `eg5120-imx8mp` | `aarch64` | ✅ |
+| Forecr DSBOARD-ORNX-LAN Orin Nano 8GB | `forecr-dsb-ornx-orin-nano-8gb` | `aarch64` | ✅ |
+| Variscite DART-MX8M | `imx8m-var-dart` | `aarch64` | ✅ |
+| Variscite DART-MX8M Mini | `imx8mm-var-dart` | `aarch64` | ✅ |
+| Variscite VAR-SOM-MX8M-MINI Devkit | `imx8mm-var-som` | `aarch64` | ✅ |
+| Compulab IOT-gate-imx8 | `iot-gate-imx8` | `aarch64` | ✅ |
+| Compulab IOT-GATE-iMX8PLUS 2GB or 4GB DRAM | `iot-gate-imx8plus` | `aarch64` | ✅ |
+| Compulab IOT-GATE-iMX8PLUS 1GB or 8GB DRAM | `iot-gate-imx8plus-d1d8` | `aarch64` | ✅ |
+| Compulab IOT-LINK Gateway | `iot-link` | `aarch64` | ✅ |
+| Compulab IOTDIN-iMX8P 2GB or 4GB DRAM | `iotdin-imx8p` | `aarch64` | ✅ |
+| Compulab IOTDIN-iMX8P 1GB or 8GB DRAM | `iotdin-imx8p-d1d8` | `aarch64` | ✅ |
+| Compulab IOT-GATE-RPI5 | `iotg-rpi5` | `aarch64` | ✅ |
+| Rocktech ISG 503 | `isg-503` | `aarch64` | ✅ |
+| Nvidia Jetson AGX Orin Devkit 32GB | `jetson-agx-orin-devkit` | `aarch64` | ✅ |
+| Nvidia Jetson AGX Orin Devkit 64GB | `jetson-agx-orin-devkit-64gb` | `aarch64` | ✅ |
+| Nvidia Jetson AGX Thor Developer Kit | `jetson-agx-thor-devkit` | `aarch64` | ✅ |
+| Nvidia Jetson Nano SD-CARD | `jetson-nano` | `aarch64` | ✅ |
+| Nvidia Jetson Nano 2GB Devkit SD | `jetson-nano-2gb-devkit` | `aarch64` | ✅ |
+| Nvidia Jetson Nano eMMC | `jetson-nano-emmc` | `aarch64` | ✅ |
+| Nvidia Jetson Orin Nano 8GB (SD) Devkit NVME | `jetson-orin-nano-devkit-nvme` | `aarch64` | ✅ |
+| Seeed reComputer J3010 Jetson Orin Nano 4GB | `jetson-orin-nano-seeed-j3010` | `aarch64` | ✅ |
+| Seeed reComputer J4012 (Classic) Jetson Orin NX 16GB | `jetson-orin-nx-seeed-j4012` | `aarch64` | ✅ |
+| Nvidia Jetson Orin NX 16GB in Xavier NX Devkit NVME | `jetson-orin-nx-xavier-nx-devkit` | `aarch64` | ✅ |
+| Nvidia Jetson TX2 | `jetson-tx2` | `aarch64` | ✅ |
+| Nvidia Jetson TX2 NX (with Xavier NX Devkit) | `jetson-tx2-nx-devkit` | `aarch64` | ✅ |
+| Nvidia Jetson Xavier | `jetson-xavier` | `aarch64` | ✅ |
+| Nvidia Jetson Xavier NX Devkit SD-CARD | `jetson-xavier-nx-devkit` | `aarch64` | ✅ |
+| Nvidia Jetson Xavier NX Devkit eMMC | `jetson-xavier-nx-devkit-emmc` | `aarch64` | ✅ |
+| Auvidea JN30B Nano | `jn30b-nano` | `aarch64` | ✅ |
+| Kontron i.MX8M Mini | `kontron-mx8mm` | `aarch64` | ✅ |
+| Nitrogen8M Mini SBC | `nitrogen8mm` | `aarch64` | ✅ |
+| Owasys owa5X | `owa5x` | `aarch64` | ✅ |
+| Raspberry Pi Zero 2 W (64bit) | `raspberrypi0-2w-64` | `aarch64` | ✅[^small-ram] |
+| Raspberry Pi 3 (using 64bit OS) | `raspberrypi3-64` | `aarch64` | ✅[^small-ram] |
+| Raspberry Pi 4 (using 64bit OS) | `raspberrypi4-64` | `aarch64` | ✅ |
+| UniPi Neuron (Raspberry Pi 4) | `raspberrypi4-unipi-neuron` | `aarch64` | ✅ |
+| Raspberry Pi 5 & CM5 | `raspberrypi5` | `aarch64` | ✅ |
+| Raspberry Pi CM4 IO Board | `raspberrypicm4-ioboard` | `aarch64` | ✅ |
+| RevPi Connect 4 (legacy) | `revpi-connect-4` | `aarch64` | ✅ |
+| RevPi Connect S/SE (legacy) | `revpi-connect-s` | `aarch64` | ✅ |
+| ROCK Pi 4B | `rockpi-4b-rk3399` | `aarch64` | ✅ |
+| Compulab UCM-iMX93 Devkit | `ucm-imx93` | `aarch64` | ✅ |
+| BeagleBone Black | `beaglebone-black` | `armv7hf` | ❌ |
+| Raspberry Pi 2 | `raspberry-pi2` | `armv7hf` | ❌ |
+| Raspberry Pi 3 (32-bit OS) | `raspberrypi3` | `armv7hf` | ❌ |
+| Raspberry Pi (v1 / Zero / Zero W) | `raspberry-pi` | `rpi` | ❌ |
 
-Use the table together with the guest selector table above: for KVM, the
-selected OS must also list that guest architecture. Every device needs a
-usable `/dev/kvm`, sufficient RAM and storage, and a compatible VM
-image. Check CPU virtualization/firmware, available memory, power and storage
-on the exact device. ARM devices are experimental; Jetson GPU passthrough is
-not provided. The 2 GiB container limit is not a hardware requirement or fit
-guarantee. Missing `/dev/kvm` can prevent the Compose service from starting
-even while the VM is disabled.
+[^small-ram]: The default 1 GiB guest does not leave room for balenaOS and
+    QEMU on these boards. A smaller guest and memory setting are required;
+    architecture compatibility does not guarantee enough RAM even then.
 
-balenaHub may filter its device list by the App's AMD64 default. Use the ARM64
-deploy link and verify the actual fleet architecture and device type.
-32-bit balena hosts are not supported. The container architecture is selected
-by the fleet; `ANYVM_GUEST_ARCH` selects the guest, not the container or device.
+The default device type is **Generic ARM64 (`generic-aarch64`)**; that build
+is experimental. Use a separate `amd64` fleet for x64 devices. The fleet
+selects the container architecture, and the adapter matches the guest to
+it by default. `ANYVM_GUEST_ARCH` changes only the guest architecture.
+
+Before using KVM, check that the exact device, firmware and balenaOS build
+expose usable `/dev/kvm`. The default Compose service can fail to start
+without it. Confirm available RAM and storage for the chosen guest; the
+2 GiB container limit is not a hardware minimum or a fit guarantee. Jetson
+GPU passthrough is not provided.
 
 **Explicit emulation:** `ANYVM_ACCELERATION=tcg` opts into bounded software
 emulation; there is no KVM-to-TCG fallback. Linux AMD64 hosts additionally map
@@ -370,14 +420,12 @@ Leave virtual-device overrides empty to use AnyVM's guest defaults.
 For the complete offline variable reference, run
 `python3 scripts/anyvm-profile.py --variables` (add `--json` for JSON).
 
-The manifest leaves release/URL/checksum/size empty for stock-image selection.
-Setting any custom-image field requires the complete custom-image profile.
-Increasing guest RAM/CPUs does not increase
-Compose's `mem_limit` or `cpu_quota`; adjust both deliberately and leave room
-for QEMU, firmware, temporary writes and the host.
-Explicit balena/Compose variables override runtime defaults: the starter App
-sets two vCPUs and a 1200-second readiness timeout, including when you select
-TCG. Override those values explicitly if your emulation profile needs otherwise.
+The balena manifest supplies only the enable switch and OS selector. Add other
+service variables only when you need to override a default. Setting any
+custom-image field requires the complete custom-image profile.
+Increasing guest RAM/CPUs does not increase Compose's `mem_limit` or
+`cpu_quota`; adjust both deliberately and leave room for QEMU, firmware,
+temporary writes and the host.
 
 ### Guest readiness and shutdown
 
@@ -525,9 +573,64 @@ overlay or firmware errors. Correct the cause before a deliberate restart.
 
 ## Reuse as an App, Block or multi-guest service
 
-The root is the maintained **AnyVM App**. Its root README is also the linked
-marketplace source documentation; `balena.yml` supplies the marketplace
-description and post-provisioning quick start.
+The same repository supplies an **AnyVM App** and a reusable **AnyVM Block**.
+The root `balena.yml` stays an App so the Deploy button keeps working.
+[balena-app.yml](balena-app.yml) and [balena-block.yml](balena-block.yml) are
+generated listing manifests; the exporter selects one and writes it as
+`balena.yml` at the root of an isolated build context. Runtime code is shared.
+
+The public [AnyVM ARM64 Block](https://hub.balena.io/blocks/2438269/anyvm-poc)
+is available for preview. To reuse it, take the `anyvm` service from
+[docker-compose.yml](docker-compose.yml), replace its `build:` section with
+the release-pinned `image:` below, and retain its device, volume, network and
+lifecycle settings. Set `ANYVM_OS` and enable the VM as in the quick start.
+
+```yaml
+image: bh.cr/blackoutsecure/anyvm-poc/acf3d435efad5fddb4e343ff983209c4
+```
+
+This published Block is ARM64 only; use the App or build a separate x64 Block
+for an x64 fleet.
+
+### Publish App and Block listings from this repository
+
+Edit `balena.yml`, then regenerate the listing manifests:
+
+```sh
+ruby scripts/marketplace-manifests.rb --write
+```
+
+`make test-core` rejects stale generated manifests. The
+[Stage and publish balena listings workflow](.github/workflows/balena-listings.yml)
+stages separate App and Block projects for ARM64 and x64 and saves them as
+downloadable artifacts on relevant pushes and pull requests. Staging needs no
+balena credentials and never changes the repository's root manifest.
+
+To upload releases from GitHub Actions:
+
+1. Create a balena **App fleet** and a separate **Block**, both for the selected
+   host architecture. ARM64 is the default; use separate targets for x64 releases.
+2. Set the GitHub Actions secret `BALENA_API_TOKEN` for a balena account authorized
+   to push to those targets. Configure approval rules on the `balena-marketplace`
+   GitHub environment if releases require review.
+3. Run **Stage and publish balena listings**, select the architecture, enable
+   `publish` and enter the App and/or Block `owner/name` slugs.
+   GitHub requires the workflow to exist on the repository's default branch
+   before it can be run manually.
+
+The workflow stages the matching `balena-app.yml` or `balena-block.yml` as
+`balena.yml` before each `balena push --source ... --draft`. There is no
+in-place rename and neither listing overwrites the other. The targets must
+already exist with the correct App/Block type; the workflow checks that each
+target's device type matches the selected architecture. The workflow
+does not create fleets, move devices, enable VMs or change visibility.
+
+Uploads are **draft releases**, not live marketplace publication. Review and
+finalize the releases in balenaCloud, configure each target's repository URL
+to this repository, and make the reviewed App and Block public to obtain two
+Hub listings. The root Deploy button always deploys the App. Block consumers
+use the image reference from the Block listing and supply the documented
+Compose service settings. A GHCR package alone does not create a Block listing.
 
 ### Reference the adapter from another repository
 
@@ -568,28 +671,32 @@ merely pushing the unmodified repository still deploys the single-guest App.
 Do not share a writable guest volume.
 
 For a curated App or reusable Block, export the canonical runtime instead of
-copying/forking its implementation:
+copying/forking its implementation. AnyVM exports default to ARM64; pass
+`--arch amd64` for x64:
 
 ```sh
-ruby scripts/package-marketplace.rb --kind app --arch amd64 \
-  --repository https://github.com/YOUR_ORG/YOUR_APP --output .work/my-app
+ruby scripts/package-marketplace.rb --kind app \
+  --repository https://github.com/blackoutsecure/anyvm-balena-poc --output .work/my-app
 
-ruby scripts/package-marketplace.rb --kind block --arch arm64 \
-  --repository https://github.com/YOUR_ORG/YOUR_BLOCK --output .work/my-block
+ruby scripts/package-marketplace.rb --kind block --arch amd64 \
+  --repository https://github.com/blackoutsecure/anyvm-balena-poc --output .work/my-block
 ```
 
 Exports are local, self-contained source bundles, not uploads, accepted
-releases or automatic publication. Publish only reviewed files in the chosen
-repository. A Block needs a separate source, an accepted immutable image
-reference and explicit service configuration in its consumer App.
+releases or automatic publication. App and Block exports can link to the same
+repository; each export has its own root manifest and is pushed to its own
+balena target. A Block needs an accepted immutable image reference and explicit
+service configuration in its consumer App.
 `--runtime freebsd` exports the isolated legacy lab, not a second maintained
 AnyVM runtime. Its old volumes are not interchangeable with AnyVM volumes.
 
-**Marketplace model:** one shared AnyVM Block plus curated OS/workload Apps
-that supply reviewed image metadata, guest provisioning and resource defaults.
-This keeps lifecycle code shared while making a reviewed workload easy to
-configure. It is an integration proposal, not an official AnyVM/balena
-marketplace feature or certification.
+**Distribution model:** this repository is the ready-to-deploy `sw.application`.
+Downstream Apps can either build a reviewed adapter source export or, once a
+versioned GHCR image is available, consume that immutable multi-architecture
+image. A separate `sw.block` is appropriate when publishing a reusable image
+for other Apps; the consuming App still owns the VM service variables, KVM
+device mapping, storage, resource limits and lifecycle settings. Neither form
+is an official AnyVM/balena endorsement or hardware certification.
 
 ## Development and tests
 
@@ -598,6 +705,27 @@ firmware and CA certificates; no pip, Node or Ruby dependencies run in the VM
 service. [The package policy](container/install-anyvm-packages.sh) is the
 dependency/version source of truth. The image records its complete installed
 package inventory at `/opt/balena-anyvm/installed-packages.txt`.
+
+### Publish reusable runtime images
+
+The marketplace App remains source-built until a reviewed runtime release is
+available. To publish a multi-architecture OCI image, push a `vX.Y.Z` Git tag
+matching the `version` in `balena.yml` and the runtime image label in
+`Dockerfile.anyvm.template`. The
+[publish workflow](.github/workflows/publish-runtime.yml) runs `make check`,
+builds and validates each native architecture, then publishes:
+
+```text
+ghcr.io/blackoutsecure/anyvm-balena-poc:X.Y.Z
+```
+
+The version tag resolves to both `linux/amd64` and `linux/arm64`; architecture
+specific build tags are also retained for diagnostics. The workflow never
+publishes `latest`. Confirm the package is publicly pullable before using it
+from an App or Block. Switching the marketplace App from `build:` to this
+image is a separate release change and must only happen after the image has
+been published and verified; it is not safe to point Compose at an unpublished
+tag.
 
 Local checks need Python 3, Ruby with its standard YAML library, Bash, Make and
 Docker Compose. `qemu-img` additionally enables real qcow2 profile tests.
@@ -610,6 +738,7 @@ actionlint                # Optional, when installed: lint GitHub workflows
 
 | Workflow | What it does |
 | --- | --- |
+| [Stage and publish balena listings](.github/workflows/balena-listings.yml) | Stages App/Block projects for both host architectures; manual opt-in uploads draft releases to explicitly supplied existing targets |
 | [Preview checks](.github/workflows/ci.yml) | Push/PR/manual/weekly checks: catalog-generated AMD64/ARM64 host matrix, every mapped OS/guest-architecture/acceleration contract, paused TCG and private VNC framebuffer checks, image builds, package floors and balena device-metadata coverage; JSON/log artifacts and job summaries |
 | Preview checks, upstream drift | Compare the live AnyVM coverage matrix, release version and asset digest against reviewed pins/snapshot; changes fail for review, never silently expand support |
 | [Guest acceptance](.github/workflows/guest-acceptance.yml) | Relevant push/PR changes, manual and weekly: Debian 13 on native AMD64/ARM64 hosted runners with TCG; selector-only stock boot/restart and custom-image VNC graphics, readiness, clean stop, restore and temporary state |
@@ -628,9 +757,12 @@ Those checks use synthetic releases with separate release-specific regression
 cases; they do not boot a guest. Guest acceptance checks the actual Debian
 console's four-color test pattern instead of accepting a blank framebuffer.
 
-The CI plan requires every `balena.yml` device type to have an explicit host
-architecture mapping. Adding a device or host architecture without reviewing
-its runner mapping fails the plan.
+The CI plan checks `balena.yml` against the reviewed
+[balena device inventory](tests/balena-device-types.json). Each advertised
+type maps to an AMD64 or ARM64 runner for its build architecture; the runners
+do not test individual boards. When balena's active catalog changes, review
+`balena device-type list --json` and update the inventory, manifest and README
+together.
 
 `tests/upstream-coverage.json` records the reviewed upstream website matrix.
 The drift job parses remote data without executing downloaded code and fails

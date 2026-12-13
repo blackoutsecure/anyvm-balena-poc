@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - run: make test-core
       - id: matrix
-        name: Require CI host coverage for every manifest device type
+        name: Check catalog coverage and plan one runner per host architecture
         run: |
           MATRIX=$(ruby -ryaml -rjson -e \
             'puts JSON.generate(YAML.safe_load(File.read("balena.yml")))' \

@@ -5,27 +5,27 @@ import json
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "container"))
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "container"))
 from anyvm_catalog import (
     ARCHITECTURES, EMULATED_GUEST_ARCHITECTURES, EMULATED_RELEASES,
     GUEST_ARCHITECTURES, GUESTS,
 )
 
 
+BALENA_DEVICES = json.loads((HERE / "balena-device-types.json").read_text())
 HOSTS = {
     "x86_64": {
         "runner": "ubuntu-24.04", "balena_arch": "amd64", "image_arch": "amd64",
-        "device_types": ["generic-amd64", "genericx86-64-ext", "intel-nuc"],
     },
     "aarch64": {
         "runner": "ubuntu-24.04-arm", "balena_arch": "aarch64", "image_arch": "arm64",
-        "device_types": ["generic-aarch64", "raspberrypi4-64", "jetson-tx2"],
     },
 }
 
 
 def matrix(devices):
-    known = {device for host in HOSTS.values() for device in host["device_types"]}
+    known = {device for host in HOSTS.values() for device in BALENA_DEVICES[host["balena_arch"]]}
     if len(devices) != len(set(devices)) or set(devices) != known:
         raise ValueError("balena manifest device types changed; review the CI host/device mapping")
     if set(HOSTS) != set(ARCHITECTURES):
@@ -71,8 +71,9 @@ def summary(report):
     for guest, arch, acceleration in sorted(expected):
         evidence = "CLI + paused QEMU" if acceleration == "tcg" else "CLI (simulated KVM)"
         lines.append(f"| {guest} | {arch} | {acceleration} | {evidence} |")
-    lines.extend(["", "balena device metadata mapped to this host build (not hardware tests): "
-                  + ", ".join(HOSTS[host]["device_types"]) + "."])
+    devices = BALENA_DEVICES[HOSTS[host]["balena_arch"]]
+    lines.extend(["", f"balena device metadata: {len(devices)} types map to this host build "
+                  "(not hardware tests)."])
     return "\n".join(lines)
 
 

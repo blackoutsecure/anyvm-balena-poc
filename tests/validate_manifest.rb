@@ -4,8 +4,10 @@ require "uri"
 require "yaml"
 require "json"
 require "open3"
+require_relative "../scripts/marketplace-manifests"
 
 root = File.expand_path("..", __dir__)
+MarketplaceManifests.sync(root, check: true)
 manifest = YAML.safe_load(File.read(File.join(root, "balena.yml")))
 abort "App manifest must be a mapping" unless manifest.is_a?(Hash)
 abort "App type must be sw.application" unless manifest["type"] == "sw.application"
@@ -29,14 +31,26 @@ abort "App repository URL is incorrect" unless assets["repository"]["data"]["url
 
 data = manifest.fetch("data")
 devices = data.fetch("supportedDeviceTypes")
-abort "Default device must be listed exactly once" unless devices.is_a?(Array) &&
-  devices.count(data["defaultDeviceType"]) == 1 && devices.uniq == devices
+inventory = JSON.parse(File.read(File.join(__dir__, "balena-device-types.json")))
+device_arch = {}
+inventory.each do |arch, slugs|
+  slugs.each do |slug|
+    abort "Duplicate device type in the balena inventory: #{slug}" if device_arch.key?(slug)
+    device_arch[slug] = arch
+  end
+end
+compatible_arches = %w[amd64 aarch64]
+compatible = device_arch.select { |_, arch| compatible_arches.include?(arch) }.keys
+abort "The App must list every active 64-bit device type exactly once" unless
+  devices.is_a?(Array) && devices.sort == compatible.sort
+abort "The App must default to Generic ARM64" unless data["defaultDeviceType"] == "generic-aarch64"
 readme = File.read(File.join(root, "README.md"))
 hardware_section = readme.split("### Host architectures and selectable devices\n", 2).fetch(1)
   .split("\n## Configuration", 2).fetch(0)
-documented_devices = hardware_section.scan(/^\| [^|\n]+ \| `([^`]+)` \|/).flatten
-abort "README hardware table must match App device types" unless
-  documented_devices.size == devices.size && documented_devices.to_set == devices.to_set
+documented_devices = hardware_section.scan(/^\| [^|\n]+ \| `([^`]+)` \| `([^`]+)` \| (✅|❌)(?:\[\^[\w-]+\])? \|$/)
+expected_devices = device_arch.map { |slug, arch| [slug, arch, compatible_arches.include?(arch) ? "✅" : "❌"] }
+abort "README hardware table must classify every active balena device type" unless
+  documented_devices.sort == expected_devices.sort
 variables = data.fetch("applicationEnvironmentVariables")
 abort "Environment defaults must be a list" unless variables.is_a?(Array)
 names = Set.new
@@ -52,13 +66,15 @@ variables.each do |entry|
   abort "Environment values must be scalar" unless [String, Integer, Float, TrueClass, FalseClass].any? { |type| value.is_a?(type) }
   abort "Unknown adapter variable #{name}" unless accepted.key?(name)
 end
-disabled = variables.find { |entry| entry.key?("ANYVM_ENABLE_EXPERIMENTAL") }
-abort "The App must remain disabled by default" unless disabled && disabled.values.first.to_s == "0"
-storage = variables.find { |entry| entry.key?("ANYVM_STATE_MODE") }
-abort "The App must default to persistent state" unless storage && storage.values.first == "persistent"
+defaults = variables.reduce({}, :merge)
+abort "The App must remain disabled by default" unless defaults["ANYVM_ENABLE_EXPERIMENTAL"].to_s == "0"
+abort "The App must expose the default OS selector" unless
+  defaults["ANYVM_OS"] == accepted.fetch("ANYVM_OS").fetch("default")
+abort "The App must default to persistent state" unless
+  defaults.fetch("ANYVM_STATE_MODE", accepted.fetch("ANYVM_STATE_MODE").fetch("default")) == "persistent"
+abort "The App must select the guest architecture automatically" if defaults.key?("ANYVM_GUEST_ARCH")
 %w[ANYVM_RELEASE ANYVM_BASE_URL ANYVM_BASE_SHA512 ANYVM_BASE_SIZE].each do |name|
-  entry = variables.find { |item| item.key?(name) }
-  abort "Stock selection must leave release and custom-image fields unset" unless entry && entry[name] == ""
+  abort "Stock selection must leave release and custom-image fields unset" unless defaults.fetch(name, "") == ""
 end
 compose = YAML.safe_load(File.read(File.join(__dir__, "..", "docker-compose.yml")))
 service = compose.fetch("services").fetch("anyvm")

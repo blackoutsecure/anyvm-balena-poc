@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from coverage_matrix import HOSTS, matrix, scenarios, summary
+from coverage_matrix import BALENA_DEVICES, HOSTS, matrix, scenarios, summary
 from upstream_coverage import adapter_coverage, compare, parse_coverage, verify_release
 
 
@@ -52,9 +52,12 @@ class CoverageContracts(unittest.TestCase):
                 self.assertFalse(runtime.guest_readiness(cfg)[0], (guest, arch))
 
     def test_new_or_missing_balena_devices_require_a_reviewed_runner_mapping(self):
-        devices = [device for host in HOSTS.values() for device in host["device_types"]]
-        self.assertEqual(len(matrix(devices)["include"]), len(HOSTS))
-        for changed in (devices + ["new-device"], devices[:-1], devices + devices[:1]):
+        devices = BALENA_DEVICES["amd64"] + BALENA_DEVICES["aarch64"]
+        runners = matrix(devices)["include"]
+        self.assertEqual({(row["balena_arch"], row["image_arch"]) for row in runners},
+                         {("amd64", "amd64"), ("aarch64", "arm64")})
+        for changed in (devices + ["new-device"], devices[:-1], devices + devices[:1],
+                        devices + BALENA_DEVICES["armv7hf"]):
             with self.assertRaisesRegex(ValueError, "device types changed"):
                 matrix(changed)
 
