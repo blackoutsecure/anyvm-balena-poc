@@ -10,6 +10,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from stock_acceptance import debian_booted
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("stock_runtime", ROOT / "container/anyvm.py")
@@ -24,6 +26,15 @@ def settings(**overrides):
 
 
 class StockImages(unittest.TestCase):
+    def test_stock_boot_detection_handles_serial_colors_without_accepting_partial_boot(self):
+        banner = "Debian GNU/Linux 13 localhost ttyAMA0"
+        target = "Reached target \x1b[0;1;39mmulti-user.target\x1b[0m - Multi-User System."
+        self.assertTrue(debian_booted(target + "\n" + banner))
+        self.assertTrue(debian_booted(banner + "\nlocalhost login:"))
+        self.assertFalse(debian_booted(banner))
+        self.assertFalse(debian_booted(target))
+        self.assertFalse(debian_booted("Ubuntu 26.04 localhost login:"))
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)

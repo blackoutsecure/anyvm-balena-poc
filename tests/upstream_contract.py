@@ -235,4 +235,5 @@ with tempfile.TemporaryDirectory(dir="/data") as directory:
         print("PASS: required acceleration rejects the simulated AMD/Hyper-V host")
 
 report["complete"] = True
+save_report()
 print(summary(report))

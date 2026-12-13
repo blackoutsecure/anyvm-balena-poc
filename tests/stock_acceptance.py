@@ -3,8 +3,15 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import time
+
+
+def debian_booted(logs):
+    plain = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", logs)
+    return ("Debian GNU/Linux 13" in plain and
+            ("login:" in plain or "Reached target multi-user.target" in plain))
 
 
 def docker(*arguments):
@@ -42,8 +49,7 @@ def main():
                 logs = result.stdout + result.stderr
                 if not details["State"]["Running"]:
                     raise RuntimeError("selector-only VM exited before Debian booted:\n" + logs[-6000:])
-                if ("Debian GNU/Linux 13" in logs and
-                        ("login:" in logs or "Reached target multi-user.target" in logs)):
+                if debian_booted(logs):
                     print(docker("exec", container, "python3", "/opt/balena-anyvm/health.py").strip())
                     selected = json.loads(docker("exec", container, "cat", "/data/stock-image/image.json"))
                     expected_arch = "aarch64" if args.architecture == "arm64" else "x86_64"

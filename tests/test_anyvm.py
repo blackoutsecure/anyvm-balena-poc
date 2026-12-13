@@ -13,6 +13,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
+import vnc_probe
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("anyvm_runtime", ROOT / "container/anyvm.py")
@@ -223,6 +225,17 @@ class Storage(unittest.TestCase):
 
 
 class QemuBoundary(unittest.TestCase):
+    def test_graphics_probe_waits_for_rendered_pixels_but_does_not_hide_failure(self):
+        with patch.object(vnc_probe, "check_frame", side_effect=[AssertionError("not drawn"), None]) as check, \
+                patch.object(vnc_probe.time, "sleep") as sleep, patch("builtins.print"):
+            vnc_probe.main()
+            self.assertEqual(check.call_count, 2)
+            sleep.assert_called_once_with(0.25)
+        with patch.object(vnc_probe, "check_frame", side_effect=AssertionError("wrong pixels")), \
+                patch.object(vnc_probe.time, "monotonic", side_effect=[0, 31]):
+            with self.assertRaisesRegex(AssertionError, "wrong pixels"):
+                vnc_probe.main()
+
     def test_vnc_is_opt_in_and_only_uses_the_private_socket(self):
         cfg = runtime.config(settings())
         self.assertFalse(cfg["vnc"])

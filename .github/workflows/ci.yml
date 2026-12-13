@@ -68,7 +68,9 @@ jobs:
       - name: Check every mapped guest, architecture and acceleration contract
         run: |
           mkdir -p "$RUNNER_TEMP/contract-reports"
+          chmod g+w "$RUNNER_TEMP/contract-reports"
           docker run --rm --network none --read-only --volume /data \
+            --group-add "$(id -g)" \
             --mount "type=bind,src=$GITHUB_WORKSPACE/tests,dst=/tests,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/contract-reports,dst=/reports" \
             --cap-drop ALL --security-opt no-new-privileges:true --entrypoint python3 \

@@ -4,6 +4,7 @@ from pathlib import Path
 import socket
 import stat
 import struct
+import time
 
 
 def check_frame(path, *, guest_pattern=False):
@@ -65,6 +66,18 @@ def check_frame(path, *, guest_pattern=False):
                     raise AssertionError(f"expected guest-drawn red, green, blue and cyan; got {actual}")
 
 
-if __name__ == "__main__":
-    check_frame(Path("/data/vnc.sock"), guest_pattern=True)
+def main():
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            check_frame(Path("/data/vnc.sock"), guest_pattern=True)
+            break
+        except AssertionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.25)
     print("PASS: Debian drew four color quadrants over the private VNC socket")
+
+
+if __name__ == "__main__":
+    main()
